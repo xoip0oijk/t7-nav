@@ -1216,6 +1216,7 @@ const tX = (lon, z) => (lon + 180) / 360 * 2 ** z, tY = (lat, z) => { const s = 
 async function xcImg(url) { const img = new Image(); img.crossOrigin = "anonymous"; img.src = url; await img.decode(); const c = document.createElement("canvas"); c.width = c.height = 256; const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(img, 0, 0); return g.getImageData(0, 0, 256, 256).data; }
 async function xcDem(x, y) { const k = x + "/" + y; if (XCT.dem.has(k)) return XCT.dem.get(k); let e = null; try { const d = await xcImg(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/14/${x}/${y}.png`); e = new Float32Array(65536); for (let i = 0; i < 65536; i++) e[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768; } catch (er) {} XCT.dem.set(k, e); return e; }
 async function xcSat(x, y) { const k = x + "/" + y; if (XCT.sat.has(k)) return XCT.sat.get(k); let d = null; try { d = await xcImg(`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/15/${y}/${x}`); } catch (er) {} XCT.sat.set(k, d); return d; }
+const XC_ROAD = /^(motorway|trunk|primary|secondary|tertiary|minor|service|rail|transit|busway|raceway)$/;
 async function xcVec(x, y) {
   const k = x + "/" + y; if (XCT.vec.has(k)) return XCT.vec.get(k); const out = { wood: [], block: [], water: [], ways: [], rivers: [] };
   try { if (!OFM.url) { const tj = await (await fetch("https://tiles.openfreemap.org/planet")).json(); OFM.url = tj.tiles[0]; }
@@ -1261,15 +1262,23 @@ async function xcBuild() {
         for (let q = 0; q + 1 < xx.length; q += 2) for (let x = Math.max(0, Math.ceil(xx[q])); x <= Math.min(W - 1, Math.floor(xx[q + 1])); x++) fn(y * W + x); } };
     const line = (l, r, fn) => { for (let a = 1; a < l.length; a++) { const x0 = (l[a - 1][1] - w) * kx / C, y0 = (n - l[a - 1][0]) * ky / C, x1 = (l[a][1] - w) * kx / C, y1 = (n - l[a][0]) * ky / C, st2 = Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2) + 1;
       for (let t = 0; t <= st2; t++) { const cx = Math.floor(x0 + (x1 - x0) * t / st2), cy = Math.floor(y0 + (y1 - y0) * t / st2); for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) { const X2 = cx + dx, Y2 = cy + dy; if (X2 >= 0 && Y2 >= 0 && X2 < W && Y2 < H) fn(Y2 * W + X2); } } } };
-    const seen = new Set();
+    const seen = new Set(), nodes = new Map(), roadL = [], road = new Uint8Array(N);
     for (const [x, y] of t14) { const v = XCT.vec.get(x + "/" + y); if (!v) continue;
       for (const r of v.wood) fillPoly(r, (k) => { forest[k] = Math.max(forest[k], .9); });
       for (const r of v.block) fillPoly(r, (k) => { block[k] = 1; });
       for (const r of v.water) fillPoly(r, (k) => { block[k] = 2; });
-      for (const l of v.ways) { const id = l[0] + "" + l[l.length - 1]; if (seen.has(id)) continue; seen.add(id); line(l, /^(track|path)$/.test(l.k) ? 1 : 2, (k) => { way[k] = 2; }); if (l.br === "bridge" || l.br === "ford") line(l, 1, (k) => { bridge[k] = 1; }); }
+      for (const l of v.ways) { const id = l[0] + "" + l[l.length - 1]; if (seen.has(id)) continue; seen.add(id); const rd = XC_ROAD.test(l.k || "");
+        line(l, rd ? 2 : 1, (k) => { way[k] = 2; }); if (l.br === "bridge" || l.br === "ford") line(l, 1, (k) => { bridge[k] = 1; });
+        if (rd && l.br !== "tunnel" && l.br !== "bridge") roadL.push(l);
+        l.forEach((q, a) => { const key = q[0].toFixed(7) + "," + q[1].toFixed(7), o = nodes.get(key) || { d: 0, r: false, p: q }; o.d += (a === 0 || a === l.length - 1) ? 1 : 2; if (rd) o.r = true; nodes.set(key, o); }); }
       for (const l of v.rivers) { const id = "w" + l[0] + "" + l[l.length - 1]; if (seen.has(id)) continue; seen.add(id); const big = /^(river|canal)$/.test(l.k); line(l, big ? 2 : 1, (k) => { river[k] = Math.max(river[k], big ? 2 : 1); }); } }
     // Wasser: Flüsse, Kanäle und Wasserflächen sind nur auf Brücken/Furten oder Wegen über das Wasser passierbar, Bäche nur im Notfall
     for (let k = 0; k < N; k++) { if (river[k] === 2 || (block[k] === 2)) { if (bridge[k]) { block[k] = 0; } else block[k] = 1; } }   // nur echte Brücken/Furten (OSM brunnel), nicht Straßen am Ufer
+    // Straßen und Bahn: gesperrt, Querung nur an echten Kreuzungen/Einmündungen (OSM-Knoten mit 3+ Ästen) oder über/unter Brücken
+    for (const l of roadL) line(l, 1, (k) => { road[k] = 1; });
+    let nJ = 0; const jct = new Uint8Array(N); for (const o of nodes.values()) if (o.r && o.d >= 3) { const i0 = Math.floor((o.p[1] - w) * kx / C), j0 = Math.floor((n - o.p[0]) * ky / C); if (i0 < 0 || j0 < 0 || i0 >= W || j0 >= H) continue; nJ++;
+      for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) { const i = i0 + di, j = j0 + dj; if (i >= 0 && j >= 0 && i < W && j < H) jct[j * W + i] = 1; } }
+    for (let k = 0; k < N; k++) if (road[k] && !jct[k] && !bridge[k] && !block[k]) block[k] = 3;
     // Kosten je Zelle: steile Hänge und Wald gut, Wege meiden, Gebäude/Wasser/Klippen/außerhalb gesperrt
     { const ins2 = inside.slice(); for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const k = j * W + i; if (ins2[k] && (i === 0 || j === 0 || i === W - 1 || j === H - 1 || !ins2[k - 1] || !ins2[k + 1] || !ins2[k - W] || !ins2[k + W])) inside[k] = 0; } }   // 1 Zelle Abstand zum Rand
     const cost = new Float32Array(N), interest = new Float32Array(N); let nOk = 0;
@@ -1285,6 +1294,8 @@ async function xcBuild() {
     const nearest = (i0, j0) => { for (let r = 0; r < Math.max(W, H); r++) for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) if ((Math.abs(di) === r || Math.abs(dj) === r) && okC(i0 + di, j0 + dj)) return [i0 + di, j0 + dj]; return null; };
     let c0 = ll(cv.clientWidth / 2, cv.clientHeight / 2); if (!xcInPoly(c0, poly)) { let a = 0, b = 0; for (const p of poly) { a += p[0]; b += p[1]; } c0 = [a / poly.length, b / poly.length]; }
     const S = nearest(...cell(c0)); if (!S) throw new Error("Kein Startpunkt in der Fläche gefunden");
+    { const reach = new Uint8Array(N), q = [S[1] * W + S[0]]; reach[q[0]] = 1; while (q.length) { const u = q.pop(), ui = u % W; for (const v of [u - 1, u + 1, u - W, u + W, u - W - 1, u - W + 1, u + W - 1, u + W + 1]) if (v >= 0 && v < N && !reach[v] && isFinite(cost[v]) && Math.abs((v % W) - ui) <= 1) { reach[v] = 1; q.push(v); } }
+      for (let k = 0; k < N; k++) if (!reach[k]) cost[k] = Infinity; }   // nur der Teil der Fläche, der ohne verbotene Straßenquerung erreichbar ist
     // Wegpunkte: rund um den Start auf interessanten Zellen, Ring-Radius aus der Wunschlänge
     const Lm = km * 1000, R = Math.min(Lm / (2 * Math.PI) / 1.25 / C, Math.max(W, H)), nW = Math.max(3, Math.min(8, Math.round(km / 2.5) + 2)), wps = [S];
     for (let q = 0; q < nW; q++) { const ang = q / nW * 2 * Math.PI, ci = S[0] + R * Math.cos(ang), cj = S[1] + R * Math.sin(ang), rs = Math.max(6, R * .45); let best = null, bs = -1;
@@ -1314,9 +1325,9 @@ async function xcBuild() {
       while (st3.length) { const [i0, i1] = st3.pop(); let md = 0, mi = -1; for (let i = i0 + 1; i < i1; i++) { const d = segDist(a[i], a[i0], a[i1]); if (d > md) { md = d; mi = i; } } if (mi >= 0 && (md > tol || !clear(i0, i1))) { keep[mi] = 1; st3.push([i0, mi], [mi, i1]); } }
       return a.filter((_, i) => keep[i]); };
     pts = dp(pts, C * .8);
-    let L = 0, wald = 0, steil = 0, onWay = 0, bach = 0; for (const k of cells) if (river[k] === 1 && !bridge[k]) bach++; XC.last = { cells, river, bridge, block, W }; for (let q = 1; q < cells.length; q++) { const k = cells[q], a = cells[q - 1], d = (Math.abs(k - a) === 1 || Math.abs(k - a) === W) ? C : C * 1.414; L += d; if (forest[k] > .5) wald += d; if (interest[k] > .4) steil += d; if (way[k] === 2) onWay += d; }
+    let L = 0, wald = 0, steil = 0, onWay = 0, bach = 0, xq = 0; for (let q = 0; q < cells.length; q++) { const k = cells[q]; if (river[k] === 1 && !bridge[k]) bach++; if (road[k] && (q === 0 || !road[cells[q - 1]])) xq++; } XC.last = { cells, river, bridge, block, road, W, H, C, n, w, ky, kx }; for (let q = 1; q < cells.length; q++) { const k = cells[q], a = cells[q - 1], d = (Math.abs(k - a) === 1 || Math.abs(k - a) === W) ? C : C * 1.414; L += d; if (forest[k] > .5) wald += d; if (interest[k] > .4) steil += d; if (way[k] === 2) onWay += d; }
     push(); E.pts = pts; E.wpts = []; E.name = `Querfeldein ${area.name} ${de(L / 1000, 1)} km`; E.saved = false; fit(); ui();
-    st(`${de(L / 1000, 1)} km · ${Math.round(wald / L * 100)} % Wald · ${Math.round(steil / L * 100)} % steil · ${Math.round(onWay / L * 100)} % auf Wegen${bach ? ` · ${bach > 3 ? "mehrere Bachquerungen" : "Bach wird gequert"} (ohne Brücke prüfen!)` : ""} · keine Fluss- oder Seequerung ohne Brücke – bleibt komplett in der Fläche`);
+    st(`${de(L / 1000, 1)} km · ${Math.round(wald / L * 100)} % Wald · ${Math.round(steil / L * 100)} % steil · ${Math.round(onWay / L * 100)} % auf Wegen${bach ? ` · ${bach > 3 ? "mehrere Bachquerungen" : "Bach wird gequert"} (ohne Brücke prüfen!)` : ""} · ${xq ? `${xq}× Straße an Kreuzung gequert` : "keine Straßenquerung"} · keine Fluss- oder Seequerung ohne Brücke – bleibt komplett in der Fläche`);
   } catch (er) { st("Querfeldein: " + (er.message || er)); }
   XC.busy = false;
 }
