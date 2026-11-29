@@ -49,33 +49,95 @@ const BRANDS = [
   ["aprilia", "Aprilia", "#151515", "#e1251b"], ["harley", "Harley", "#ff7a00", "#111"], ["sonst", "Andere", "#8a96a5", "#2b3138"],
 ];
 const TYPES = [["enduro", "Enduro"], ["sumo", "Supermoto"], ["sport", "Sportler"], ["naked", "Naked"], ["reise", "Reise"], ["cruiser", "Cruiser"]];
-const BODY = {   // Seitenansicht, Fahrtrichtung rechts, viewBox 0 0 56 40
-  enduro: { w: [12, 31, 7.5, 44, 31, 7.5], body: "M7 21 L17 20 L22 17 L33 16 L38 13 L41 15 L36 22 L24 25 L15 25 Z", tank: "M23 17 L33 16 L32 20 L24 21 Z", fend: "M38 12 L50 15 L42 16 Z M3 18 L14 19 L9 21 Z", seat: "M10 19 L24 16.5", rider: [27, 9], fork: "M41 15 L44 31", knob: true },
-  sumo: { w: [12, 32, 7, 44, 32, 7], body: "M7 22 L17 21 L22 18 L33 17 L38 14 L41 16 L36 23 L24 26 L15 26 Z", tank: "M23 18 L33 17 L32 21 L24 22 Z", fend: "M39 18 L48 22 L41 21 Z M3 19 L14 20 L9 22 Z", seat: "M10 20 L24 17.5", rider: [27, 10], fork: "M41 16 L44 32", rim: true },
-  sport: { w: [12, 32, 6.5, 44, 32, 6.5], body: "M6 23 L14 19 L26 18 L36 14 L46 18 L45 25 L36 28 L20 28 L13 27 Z", tank: "M22 19 L31 17 L32 21 L23 22 Z", fend: "M38 14 L44 11 L46 17 Z", seat: "M9 20 L21 18", rider: [27, 11], fork: "M43 20 L44 32", low: true },
-  naked: { w: [12, 32, 7, 44, 32, 7], body: "M7 22 L16 20 L22 18 L33 17 L38 17 L40 20 L35 25 L24 27 L15 26 Z", tank: "M21 18 L33 16 L34 21 L23 22 Z", fend: "M38 21 L46 22 L41 23 Z", seat: "M9 20 L22 18", rider: [26, 10], fork: "M40 18 L44 32", lamp: true },
-  reise: { w: [12, 31, 7.5, 44, 31, 7.5], body: "M6 20 L16 19 L22 15 L33 14 L39 10 L43 13 L38 21 L25 25 L14 25 Z", tank: "M22 15 L33 14 L33 19 L23 20 Z", fend: "M40 10 L41 4 L44 9 Z M2 20 L11 18 L12 26 L3 26 Z", seat: "M9 18 L23 15", rider: [27, 7], fork: "M42 13 L44 31", box: true },
-  cruiser: { w: [11, 32, 7, 45, 32, 7], body: "M5 25 L14 24 L20 21 L32 21 L38 19 L41 21 L37 27 L22 29 L12 29 Z", tank: "M22 21 L32 20 L32 24 L23 25 Z", fend: "M39 22 L49 25 L42 25 Z", seat: "M8 23 L20 21", rider: [21, 13], fork: "M40 18 L45 32" },
+// Seitenansichten, Fahrtrichtung rechts, viewBox 0 0 64 40. c1 = Markenfarbe, c2 = Akzent, R = Fahrerfarbe (Helm)
+const BODY = {
+  enduro: { wr: [13, 31, 8.6], wf: [51, 31, 9], knob: 1, spoke: 1, fork: "M51 31 L45.6 11.5", bar: "M43 10.2 L48 9.4", art: (c1, c2, R, F) => `
+    <path d="M13 31 L28.5 27.6" stroke="#3a3e45" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M23.5 23.5 L33.5 22.6 L35.2 29.6 L30.4 32.6 L25 31 Z" fill="#33373e"/><path d="M26 25 L32 24.5 L33 28.5 L27.5 29.5 Z" fill="#4a4f57"/>
+    <path d="M34 27.5 Q29.5 20.6 21 18.6 L12 17.6" stroke="#b9c0c8" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M6.5 15.6 L16.5 17.2 L16.2 20.2 L6.8 18.8 Z" fill="#8e969f"/>
+    <path d="M28.5 27.6 L30.5 17 L43 13.8" stroke="#5b616a" stroke-width="1.5" fill="none"/>
+    <path d="M12 13.6 L27.5 15.6 L25.4 21.2 L18.4 20.2 Z" fill="${c1}"/><path d="M2.5 11.6 L13.5 13 L13 15 L4.2 14 Z" fill="${c1}"/>
+    <path d="M30.5 15 L43 13.4 L44.6 16 L40.2 23.4 L32.6 22.4 Z" fill="${c1}"/><path d="M33.4 18.3 L41.6 16.4 L40 19.6 L34.2 20.6 Z" fill="${c2}"/>
+    <path d="M14.5 14.2 L34.5 13.8 L33.8 15.9 L15.4 16.4 Z" fill="#17191d"/>
+    <path d="M44 17.4 Q50.4 16.2 58.4 18.8 L57.6 20.2 Q50.4 18.4 44.8 19.4 Z" fill="${c1}"/>
+    <path d="M45.6 10.8 L48.6 10.2 L50.2 17.8 L47 18.4 Z" fill="${c1}"/><circle cx="48.3" cy="15" r="1" fill="#fff4c2"/>
+    ${F}
+    <path d="M26.5 14.8 L31.6 20.6 L29.4 26.4" stroke="#272c34" stroke-width="3.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M26.5 14.8 L32.6 7.6" stroke="#2f353e" stroke-width="4.4" stroke-linecap="round"/><path d="M32.4 8.4 L43.2 10.6" stroke="#2f353e" stroke-width="2.6" stroke-linecap="round"/>
+    <circle cx="34.4" cy="5.2" r="3.7" fill="${R}"/><path d="M34.6 2.6 L40.2 3.4 L38 4.6" fill="${R}" stroke="${R}" stroke-width=".8"/><rect x="35.2" y="4.6" width="3.4" height="2" rx=".8" fill="#14181e"/>` },
+  sumo: { wr: [13, 32, 7.6], wf: [51, 32, 7.6], cast: 1, fork: "M51 32 L45.6 11.8", bar: "M42.8 10.6 L48.2 9.8", art: null },
+  sport: { wr: [14, 32, 8], wf: [50.5, 32, 8], cast: 1, fork: "M50.5 32 L45.2 16", bar: "M43.8 15.6 L46.6 15.2", art: (c1, c2, R, F) => `
+    <path d="M14 32 L28 29" stroke="#3a3e45" stroke-width="3" stroke-linecap="round"/>
+    <path d="M28.5 30.6 L20 31.6" stroke="#9aa1aa" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M9.6 12.6 L26.5 16 L24.6 20.6 L13.6 18.4 Z" fill="${c1}"/><path d="M15.6 15.6 L28.6 17 L28 18.6 L16.4 17.6 Z" fill="#17191d"/>
+    <path d="M29 14.6 L42.6 12.4 L52.6 18.4 L51.4 25.6 L42 30.4 L29.6 30.4 L26.6 22.4 Z" fill="${c1}"/>
+    <path d="M31 23.6 L45.6 19.6 L49.6 22.4 L40.6 26.4 L32 27.2 Z" fill="${c2}"/><path d="M47.6 19.4 L52.2 19.2 L51.6 21.4 L48.4 21.6 Z" fill="#fff4c2"/>
+    <path d="M43 12.6 L47.6 8.8 L52.4 17.6 Z" fill="#a9c9e8" opacity=".75"/>
+    <path d="M44.6 21.6 Q50.4 21 55 24.6 L54.4 25.6 Q50 23 45 23.4 Z" fill="${c1}"/>
+    ${F}
+    <path d="M24.6 15.4 L30.6 21.4 L27.6 26.6" stroke="#272c34" stroke-width="3.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M24.6 15.4 L36.4 10.4" stroke="#2f353e" stroke-width="4.4" stroke-linecap="round"/><path d="M36.4 11 L44.2 15.4" stroke="#2f353e" stroke-width="2.6" stroke-linecap="round"/>
+    <circle cx="38.8" cy="8.8" r="3.7" fill="${R}"/><path d="M39.6 7.2 L42.4 8.4 L41.4 10.2 L39 9.8 Z" fill="#14181e"/>` },
+  naked: { wr: [14, 32, 8], wf: [50.5, 32, 8], cast: 1, fork: "M50.5 32 L45.2 12.4", bar: "M41.8 10.8 L47.4 10", art: (c1, c2, R, F) => `
+    <path d="M14 32 L28.5 28.6" stroke="#3a3e45" stroke-width="3" stroke-linecap="round"/>
+    <path d="M24 22.4 L35 21.6 L37 29.4 L31 32.4 L25 30.6 Z" fill="#3a3e45"/><path d="M26.6 24 L33.6 23.6 L34.6 28.4 L28.2 29.4 Z" fill="#5a6069"/>
+    <path d="M31 31 Q24 29.8 18.6 26.6" stroke="#b9c0c8" stroke-width="2.2" fill="none" stroke-linecap="round"/><path d="M12.6 24.4 L20.4 25.6 L19.8 28.4 L12.4 27.2 Z" fill="#8e969f"/>
+    <path d="M13.4 13.4 L27.6 15.6 L26 19.6 L18 18.6 Z" fill="${c1}"/><path d="M16.4 14.6 L30 15.2 L29.6 17 L17 16.8 Z" fill="#17191d"/>
+    <path d="M29.4 14.4 L42.6 12.8 L44.6 17.6 L39.4 22.4 L31 21.6 Z" fill="${c1}"/><path d="M32.4 18.4 L41.8 16.6 L40.2 19.8 L33 20.6 Z" fill="${c2}"/>
+    <path d="M45.4 22.6 Q50.4 21.6 55 24 L54.4 25 Q50.2 23.2 46 24 Z" fill="${c1}"/>
+    <circle cx="46.6" cy="15.6" r="2.6" fill="#e9edf2" stroke="#2b3038" stroke-width="1.1"/>
+    ${F}
+    <path d="M26.4 15.2 L31.6 21 L29.6 26.6" stroke="#272c34" stroke-width="3.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M26.4 15.2 L31.4 6.8" stroke="#2f353e" stroke-width="4.4" stroke-linecap="round"/><path d="M31.4 7.6 L42 10.6" stroke="#2f353e" stroke-width="2.6" stroke-linecap="round"/>
+    <circle cx="32.6" cy="4.4" r="3.7" fill="${R}"/><path d="M33.6 3 L36.6 4 L35.8 6 L33.2 5.8 Z" fill="#14181e"/>` },
+  reise: { wr: [13, 31.6, 8.4], wf: [51, 31, 9], knob: 1, spoke: 1, fork: "M51 31 L45.4 12", bar: "M42.4 9.6 L47.8 8.8", art: (c1, c2, R, F) => `
+    <path d="M13 31.6 L28.6 27.8" stroke="#3a3e45" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M24 22.6 L34.6 21.6 L36.4 29.4 L30.6 32.6 L25 31 Z" fill="#33373e"/><path d="M33.6 30.6 L36.4 33.4 L44 31.6 L40 28 Z" fill="#4a4f57"/>
+    <path d="M30 29 Q22 27.4 16.4 22.4" stroke="#b9c0c8" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+    <rect x="2.6" y="16.6" width="12.4" height="10" rx="2" fill="#2b2f36"/><rect x="4" y="18" width="9.6" height="1.6" rx=".8" fill="#4b515a"/>
+    <path d="M11.4 12.6 L28 14.6 L26 21 L17.6 19.6 Z" fill="${c1}"/><path d="M5 11.4 L13 12.4 L12.6 14.2 L6 13.6 Z" fill="#3a3e45"/>
+    <path d="M29 13.4 L43.6 11 L46.4 16 L41.2 23.4 L31.4 22.4 Z" fill="${c1}"/><path d="M32 18.4 L42.6 15.8 L40.8 19.8 L33 20.8 Z" fill="${c2}"/>
+    <path d="M14 13.4 L34 13 L33.4 15.2 L15 15.6 Z" fill="#17191d"/>
+    <path d="M43.6 11.6 L50.6 13.6 L50 17 L45 16 Z" fill="${c1}"/><path d="M46.6 13.4 L49.8 14.2 L49.4 15.8 L46.4 15.2 Z" fill="#fff4c2"/>
+    <path d="M44 10.4 L46.4 4 L48.6 4.6 L47.6 11 Z" fill="#a9c9e8" opacity=".8"/>
+    <path d="M46.8 17.6 Q51.6 17 56.6 19.4 L55.8 20.6 Q51.4 18.8 47.4 19.4 Z" fill="${c1}"/>
+    ${F}
+    <path d="M25.6 14 L31 20.4 L29 26" stroke="#272c34" stroke-width="3.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M25.6 14 L30.6 5.6" stroke="#2f353e" stroke-width="4.4" stroke-linecap="round"/><path d="M30.6 6.4 L42 9.6" stroke="#2f353e" stroke-width="2.6" stroke-linecap="round"/>
+    <circle cx="31.8" cy="3.4" r="3.6" fill="${R}"/><path d="M32 1 L37.4 1.6 L35.4 2.8" fill="${R}" stroke="${R}" stroke-width=".8"/><rect x="32.6" y="2.8" width="3.4" height="2" rx=".8" fill="#14181e"/>` },
+  cruiser: { wr: [12, 31.6, 8.2], wf: [53, 31.6, 7.8], fat: 1, spoke: 1, fork: "M53 31.6 L44.4 12.6", bar: "M44.6 11.2 L39.4 9.6", chrome: 1, art: (c1, c2, R, F) => `
+    <path d="M12 31.6 L27 29.6" stroke="#3a3e45" stroke-width="3" stroke-linecap="round"/>
+    <path d="M24.4 21.6 L29.6 20.6 L33 27.6 L28 30.2 Z" fill="#9aa2ab"/><path d="M29.6 20.6 L35 21.6 L36 28.6 L33 27.6 Z" fill="#b8bfc7"/><circle cx="31" cy="28.4" r="2.6" fill="#7d858e"/>
+    <path d="M30 30.6 L5 31.8" stroke="#c9cfd6" stroke-width="2.2" stroke-linecap="round"/><path d="M29 28.6 L6 29.2" stroke="#c9cfd6" stroke-width="2" stroke-linecap="round"/>
+    <path d="M2.6 27 Q6 18.6 18.6 20.6 L18 23 Q8.6 21.6 5.2 27.6 Z" fill="${c1}"/>
+    <path d="M14 19.4 Q20 23.6 27.4 19.8 L27 21.6 Q20 25 14.4 21.4 Z" fill="#17191d"/>
+    <path d="M26 18.6 Q33 13.6 41.6 16.6 L39 21 L28 21.4 Z" fill="${c1}"/><path d="M29 18.6 Q34 16.2 39.6 17.6 L38.6 19.4 L29.6 19.8 Z" fill="${c2}"/>
+    <path d="M47.6 26 Q53 21.4 59.4 25.4 L58.4 26.6 Q53 23.4 48.4 27 Z" fill="${c1}"/>
+    <circle cx="46.2" cy="15.6" r="2.4" fill="#e9edf2" stroke="#8d949c" stroke-width="1.2"/>
+    ${F}
+    <path d="M23 19 L33.6 21.4 L39.6 25.4" stroke="#272c34" stroke-width="3.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M23 19 L25.6 9.4" stroke="#2f353e" stroke-width="4.4" stroke-linecap="round"/><path d="M25.8 10.4 L39.4 9.8" stroke="#2f353e" stroke-width="2.6" stroke-linecap="round"/>
+    <circle cx="26.2" cy="6.6" r="3.6" fill="${R}"/><path d="M27.2 5.4 L30 6.2 L29.4 7.8 L27 7.6 Z" fill="#14181e"/>` },
 };
+BODY.sumo.art = (c1, c2, R, F) => BODY.enduro.art(c1, c2, R, F).replace(/<path d="M44 17\.4 Q50\.4 16\.2 58\.4 18\.8 L57\.6 20\.2 Q50\.4 18\.4 44\.8 19\.4 Z" fill="[^"]*"\/>/, `<path d="M45 24.4 Q51 22 57.4 25.2 L56.6 26.4 Q51 23.6 45.8 25.8 Z" fill="${c1}"/>`).replace(/translate\(0 0\)/, "");
 const bikeOf = (k) => { const [b, t] = String(k || "").split("."); return { b: BRANDS.find((x) => x[0] === b) || null, t: BODY[t] ? t : "enduro" }; };
+function wheelSvg(x, y, r, B, c1, c2) {
+  let w = `<circle cx="${x}" cy="${y}" r="${r - 1.4}" fill="none" stroke="#1c1f24" stroke-width="${B.fat ? 3.6 : 2.8}"/>`;
+  if (B.knob) w += `<circle cx="${x}" cy="${y}" r="${r - .1}" fill="none" stroke="#1c1f24" stroke-width="1.3" stroke-dasharray="1.3 1.1"/>`;
+  const rim = r - 3;
+  w += `<circle cx="${x}" cy="${y}" r="${rim}" fill="none" stroke="${B.cast ? c2 : "#aab1b9"}" stroke-width="${B.cast ? 1.2 : .9}"/>`;
+  if (B.cast) w += [0, 120, 240].map((a) => { const t = a * Math.PI / 180, t2 = t + 0.5; return `<path d="M${x} ${y} L${(x + Math.cos(t) * rim).toFixed(1)} ${(y + Math.sin(t) * rim).toFixed(1)} L${(x + Math.cos(t2) * rim).toFixed(1)} ${(y + Math.sin(t2) * rim).toFixed(1)} Z" fill="${c2}"/>`; }).join("");
+  else w += Array.from({ length: 8 }, (_, i) => { const t = i * Math.PI / 4; return `<path d="M${x} ${y} L${(x + Math.cos(t) * rim).toFixed(1)} ${(y + Math.sin(t) * rim).toFixed(1)}" stroke="#9aa1aa" stroke-width=".45"/>`; }).join("");
+  w += `<circle cx="${x}" cy="${y}" r="2.6" fill="#8d949c" opacity=".55"/><circle cx="${x}" cy="${y}" r="1.4" fill="#2a2e34"/>`;
+  return w;
+}
 function bikeSvg(k, rider, flip) {
-  const { b, t } = bikeOf(k), B = BODY[t], c1 = b ? b[2] : "#8a96a5", c2 = b ? b[3] : "#2b3138", [x1, y1, r1, x2, y2, r2] = B.w, light = /^#f/i.test(c1);
-  const wheel = (x, y, r) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#22262c"/><circle cx="${x}" cy="${y}" r="${r * .55}" fill="${B.rim ? c1 : "#c9d1da"}"/><circle cx="${x}" cy="${y}" r="${r * .18}" fill="#22262c"/>` + (B.knob ? Array.from({ length: 10 }, (_, i) => { const a = i * Math.PI / 5; return `<circle cx="${(x + Math.cos(a) * r).toFixed(1)}" cy="${(y + Math.sin(a) * r).toFixed(1)}" r="1.1" fill="#22262c"/>`; }).join("") : "");
-  const [hx, hy] = B.rider;
-  return `<svg viewBox="0 0 56 40" ${flip ? 'style="transform:scaleX(-1)"' : ""} xmlns="http://www.w3.org/2000/svg" stroke-linejoin="round" stroke-linecap="round">
-    ${B.box ? `<rect x="3" y="18" width="10" height="9" rx="2.5" fill="#3a4049"/>` : ""}
-    ${wheel(x1, y1, r1)}${wheel(x2, y2, r2)}
-    <path d="${B.fork}" stroke="#596270" stroke-width="2.4" fill="none"/>
-    <path d="M${hx - 1} ${hy + 4} L${hx - 6} ${hy + 11} L${hx + 3} ${hy + 12}" stroke="${rider}" stroke-width="4.2" fill="none"/>
-    <path d="${B.body}" fill="${c1}" stroke="${light ? "#9aa5b3" : "rgba(0,0,0,.25)"}" stroke-width=".8"/>
-    <path d="${B.tank}" fill="${c2}" opacity=".9"/>
-    <path d="${B.fend}" fill="${c1}" stroke="${light ? "#9aa5b3" : "rgba(0,0,0,.25)"}" stroke-width=".8"/>
-    <path d="${B.seat}" stroke="#1d2126" stroke-width="2.6"/>
-    ${B.lamp ? `<circle cx="41" cy="18" r="2.2" fill="#ffe680"/>` : ""}
-    <path d="M${hx} ${hy + 4} L${hx + 7} ${hy + 6}" stroke="${rider}" stroke-width="3.2"/>
-    <circle cx="${hx}" cy="${hy}" r="5.2" fill="${rider}" stroke="#fff" stroke-width="1.4"/>
-    <path d="M${hx + 1.2} ${hy - 1.6} h3.6 a1.2 1.2 0 0 1 0 2.8 h-3.6 z" fill="#1d2633"/>
-  </svg>`;
+  const { b, t } = bikeOf(k), B = BODY[t], c1 = b ? b[2] : "#8a96a5", c2 = b ? b[3] : "#2b3138";
+  const forkC = B.chrome ? "#c9cfd6" : b && (b[0] === "ktm" || b[0] === "gasgas" || b[0] === "husq") ? "#d4a72c" : "#7d858e";
+  const F = `<path d="${B.fork}" stroke="${forkC}" stroke-width="2.8" stroke-linecap="round"/><path d="${B.bar}" stroke="#1c1f24" stroke-width="1.8" stroke-linecap="round"/>`;
+    return `<svg viewBox="0 0 64 40" ${flip ? 'style="transform:scaleX(-1)"' : ""} xmlns="http://www.w3.org/2000/svg">
+    <ellipse cx="32" cy="${B.wr[1] + B.wr[2] - .4}" rx="24" ry="1.6" fill="#000" opacity=".22"/>
+    ${wheelSvg(...B.wr, B, c1, c2)}${wheelSvg(...B.wf, B, c1, c2)}${B.art(c1, c2, rider, F)}</svg>`;
 }
 // Karten-Markierung: Bike mit Namen (ohne Bike: farbiger Kreis mit Kürzel)
 function riderHtml(n, k, color, cls, brg, lbl) {
@@ -206,6 +268,7 @@ function onPos(o, retained) {
     m.isNew = !retained;
   }
   if (o.t <= m.t) return;   // schon über den anderen Server bekommen
+  if (m.rx && !retained) m.dtRx = m.dtRx ? m.dtRx * 0.6 + (now - m.rx) * 0.4 : now - m.rx;
   Object.assign(m, { n: String(o.n || "?").slice(0, 24), k: /^[a-z]{2,8}\.[a-z]{2,8}$/.test(o.k || "") ? o.k : "", wb: +o.wb || 0, wt: +o.wt || 0, la: o.la, lo: o.lo, s: o.s ?? 0, b: o.b, a: o.a, t: o.t, rx: retained ? Math.min(now, o.t) : now });
   if (m.isNew) {
     m.isNew = false; if (!S.demo) note("info", `${o.n} fährt jetzt mit`, ""); if (isMark(o.n)) jokeLater("join", S.demo ? 30000 : 3500, o.n);
@@ -250,7 +313,7 @@ function onGps(g) {
 function publishPos(force) {
   if (!GRP || !S.my || GRP.demo) return;
   const now = Date.now(), moving = S.my.s > 5;
-  if (!force && now - S.lastPub < (moving ? 4000 : 15000)) return;
+  if (!force && now - S.lastPub < (moving ? 2000 : 15000)) return;
   S.lastPub = now;
   pubRaw("p/" + ME.uid, { u: ME.uid, n: ME.name || "Fahrer", k: ME.bike || "", wb: GRP && WH.gid === GRP.id ? Math.round(WH.best * 10) / 10 : 0, wt: GRP && WH.gid === GRP.id ? Math.round(WH.total) : 0, la: +S.my.la.toFixed(6), lo: +S.my.lo.toFixed(6), s: Math.round(S.my.s), b: S.my.b != null ? Math.round(S.my.b) : null, a: S.my.a != null ? Math.round(S.my.a) : null, t: now }, true);
 }
@@ -285,11 +348,15 @@ const WHS = { on: false, base: null, start: 0, last: 0, peak: 0, asked: false };
 const saveWh = () => LS.set("t7g_wh", WH);
 function whReset() { Object.assign(WH, { best: 0, total: 0, n: 0, gid: GRP ? GRP.id : "" }); saveWh(); }
 const needsWhAsk = () => window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === "function";
-async function whStart(fromTap) {
+async function whStart(fromTap, quiet) {
   if (WHS.on || !window.DeviceOrientationEvent) return;
-  if (needsWhAsk()) { if (!fromTap) return; try { if (await DeviceOrientationEvent.requestPermission() !== "granted") { note("warn", "Lagesensor nicht erlaubt", "Ohne ihn keine Wheelie-Messung"); return; } } catch { return; } }
+  if (needsWhAsk()) {
+    if (!fromTap || (quiet && WHS.denied) || WHS.asking) return;
+    WHS.asking = true;
+    try { if (await DeviceOrientationEvent.requestPermission() !== "granted") { WHS.denied = true; if (!quiet) note("warn", "Lagesensor nicht erlaubt", "Ohne ihn keine Wheelie-Messung"); return; } } catch { WHS.denied = true; return; } finally { WHS.asking = false; }
+  }
   WHS.on = true; window.addEventListener("deviceorientation", onOri);
-  if (fromTap) note("ok", "Wheelie-Messung läuft", "Handy fest in der Halterung – gemessen wird ab 10 km/h");
+  if (fromTap && !quiet) note("ok", "Wheelie-Messung läuft", "Handy fest in der Halterung – gemessen wird ab 10 km/h");
   if (S.view === "panel") renderPanel();
 }
 function onOri(e) {
@@ -547,7 +614,7 @@ async function startGroup(g) {
   stopDemo(); unlockAudio();
   GRP = Object.assign(g, { t0: Date.now() }); LS.set("t7g_grp", GRP);
   S.members.clear(); S.meet = null; S.meetMine = null; S.route = null; S.me = { out: false }; S.log = []; S.joke = { last: 0, turn: 0, next: 0 };
-  await loadKey(); connect(); wake(true); publishPos(true); if (WH.gid !== GRP.id) whReset(); whStart(true);
+  await loadKey(); connect(); wake(true); publishPos(true); if (WH.gid !== GRP.id) whReset(); whStart(true, true);
   render();
 }
 function createGroup(title) {
@@ -650,6 +717,32 @@ function updateLive() {
   drawRadar(); updateMap();
 }
 
+// ---------------------------------------------------------------- Flüssige Bewegung: Markierungen gleiten zur nächsten Position
+const GLIDE = new Set(); let glideRaf = 0;
+function glide(mk, ll, ms) {
+  const cur = mk.getLatLng(), d = distM(cur.lat, cur.lng, ll[0], ll[1]);
+  if (d > 3000 || d < 0.3 || document.hidden) { mk.setLatLng(ll); mk._g = null; GLIDE.delete(mk); return; }
+  mk._g = { a: [cur.lat, cur.lng], b: ll, t0: performance.now(), dur: Math.max(300, Math.min(6000, ms || 1000)) };
+  GLIDE.add(mk); if (!glideRaf) glideRaf = requestAnimationFrame(glideStep);
+}
+function glideStep(now) {
+  glideRaf = 0;
+  for (const mk of GLIDE) {
+    const g = mk._g; if (!g) { GLIDE.delete(mk); continue; }
+    const f = Math.min(1, (now - g.t0) / g.dur);
+    mk.setLatLng([g.a[0] + (g.b[0] - g.a[0]) * f, g.a[1] + (g.b[1] - g.a[1]) * f]);
+    if (f >= 1) { GLIDE.delete(mk); mk._g = null; }
+  }
+  if (GLIDE.size) glideRaf = requestAnimationFrame(glideStep);
+}
+function glideMember(mk, m) {   // nur bei neuer Meldung; Ziel ein Stück vorausgerechnet, damit es bis zur nächsten Meldung weiterrollt
+  if (mk._t === m.t) return; const first = mk._t == null; mk._t = m.t;
+  const dt = Math.max(800, Math.min(6000, m.dtRx || 2000));
+  let la = m.la, lo = m.lo;
+  if (m.s > 10 && m.b != null && !first) { const d = m.s / 3.6 * dt / 1000 * 0.9; la += d * Math.cos(m.b * RAD) / 110540; lo += d * Math.sin(m.b * RAD) / (Math.cos(m.la * RAD) * 111320); }
+  if (first) mk.setLatLng([la, lo]); else glide(mk, [la, lo], dt);
+}
+
 // ---------------------------------------------------------------- Satellitenkarte mit allen Fahrern (Leaflet, bei Bedarf nachgeladen)
 const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/";
 let leafP = null;
@@ -692,11 +785,11 @@ function updateMap() {
     if (m.la == null || now - m.rx > 30 * 60e3) continue; seen.add(m.uid); pts.push([m.la, m.lo]);
     const cls = (m.out ? "out" : "") + (now - m.rx > 60000 ? " old" : ""), fl = m.b != null && m.b > 180, key = m.n + cls + m.k + fl + gapShort(m);
     let mk = GM.mks.get(m.uid);
-    if (!mk) { mk = L.marker([m.la, m.lo], { icon: mkIcon(m.n, colorOf(m.uid), cls, m.k, m.b, gapShort(m)) }).addTo(GM.map); mk.on("click", () => whoSheet(m.uid)); mk._k = key; GM.mks.set(m.uid, mk); }
-    else { mk.setLatLng([m.la, m.lo]); if (mk._k !== key) { mk.setIcon(mkIcon(m.n, colorOf(m.uid), cls, m.k, m.b, gapShort(m))); mk._k = key; } }
+    if (!mk) { mk = L.marker([m.la, m.lo], { icon: mkIcon(m.n, colorOf(m.uid), cls, m.k, m.b, gapShort(m)) }).addTo(GM.map); mk._t = m.t; mk.on("click", () => whoSheet(m.uid)); mk._k = key; GM.mks.set(m.uid, mk); }
+    else { glideMember(mk, m); if (mk._k !== key) { mk.setIcon(mkIcon(m.n, colorOf(m.uid), cls, m.k, m.b, gapShort(m))); mk._k = key; } }
   }
   for (const [u, mk] of GM.mks) if (!seen.has(u)) { mk.remove(); GM.mks.delete(u); }
-  if (S.my) { pts.push([S.my.la, S.my.lo]); const mkey = (ME.bike || "") + (S.my.b > 180) + ME.name; if (!GM.me) { GM.me = L.marker([S.my.la, S.my.lo], { icon: mkIcon(ME.name || "Du", colorOf(ME.uid), "me", ME.bike, S.my.b), zIndexOffset: 1000 }).addTo(GM.map); GM.me._k = mkey; } else { GM.me.setLatLng([S.my.la, S.my.lo]); if (GM.me._k !== mkey) { GM.me.setIcon(mkIcon(ME.name || "Du", colorOf(ME.uid), "me", ME.bike, S.my.b)); GM.me._k = mkey; } } }
+  if (S.my) { pts.push([S.my.la, S.my.lo]); const mkey = (ME.bike || "") + (S.my.b > 180) + ME.name; if (!GM.me) { GM.me = L.marker([S.my.la, S.my.lo], { icon: mkIcon(ME.name || "Du", colorOf(ME.uid), "me", ME.bike, S.my.b), zIndexOffset: 1000 }).addTo(GM.map); GM.me._k = mkey; } else { if (GM.me._t !== S.my.t) { GM.me._t = S.my.t; glide(GM.me, [S.my.la, S.my.lo], 1000); } if (GM.me._k !== mkey) { GM.me.setIcon(mkIcon(ME.name || "Du", colorOf(ME.uid), "me", ME.bike, S.my.b)); GM.me._k = mkey; } } }
   if (S.meet) { if (!GM.meet) GM.meet = L.marker([S.meet.la, S.meet.lo], { icon: L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [6, 28], html: '<div style="font-size:28px">🏁</div>' }) }).addTo(GM.map); else GM.meet.setLatLng([S.meet.la, S.meet.lo]); }
   else if (GM.meet) { GM.meet.remove(); GM.meet = null; }
   if (!GM.fitted && pts.length) fitAll(pts);
@@ -904,12 +997,14 @@ function init() {
   [100, 900, 2500].forEach((t) => setTimeout(addButtons, t));
   setInterval(() => { analyze(); jokeTimer(); render(); }, 2000);
   setInterval(() => publishPos(), 1000);
-  if (GRP && !GRP.demo) { loadKey().then(connect); wake(true); whStart(false); }
+  if (GRP && !GRP.demo) { loadKey().then(connect); wake(true); }
   else if (GRP && GRP.demo) { GRP = null; LS.set("t7g_grp", null); }
+  whStart(false);   // Wheelies werden immer aufgenommen (Android sofort, iPhone ab dem ersten Antippen)
+  ["touchend", "click"].forEach((ev) => document.addEventListener(ev, () => { if (!WHS.on) whStart(true, true); }, { capture: true }));
   checkHash();
   if (Q.get("gdemo") === "1") { startDemo(); openPanel(); }
   ["touchend", "click"].forEach((ev) => document.addEventListener(ev, unlockAudio, { once: true, capture: true }));
 }
-window.T7G = { gapShort, gapTxt, riderHtml, bikeSvg, myBike: () => ME.bike || "", shareRoute, inGroup: () => !!GRP, online, invite: () => { openPanel(); if (GRP && !GRP.demo) inviteSheet(); }, colorOf, initials, open: openPanel, close: closePanel, demo: startDemo, state: () => ({ GRP, ME, CFG, S }), parseInvite, inviteLink, joke, analyze };
+window.T7G = { glide, glideMember, gapShort, gapTxt, riderHtml, bikeSvg, myBike: () => ME.bike || "", shareRoute, inGroup: () => !!GRP, online, invite: () => { openPanel(); if (GRP && !GRP.demo) inviteSheet(); }, colorOf, initials, open: openPanel, close: closePanel, demo: startDemo, state: () => ({ GRP, ME, CFG, S }), parseInvite, inviteLink, joke, analyze };
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 })();

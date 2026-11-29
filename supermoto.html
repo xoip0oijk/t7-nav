@@ -53,6 +53,7 @@ body.full .hud > div, body.full .bar button, body.full .fab { background: rgba(1
 .hint[hidden] { display: none; }
 .me-ic { width: 34px; height: 34px; }
 .me-ic svg { width: 34px; height: 34px; filter: drop-shadow(0 2px 3px rgba(0,0,0,.5)); }
+#meArrow { transition: transform .9s linear; transform-origin: 17px 17px; }
 .rd-ic { width: 34px; height: 34px; border-radius: 50%; color: #fff; font: 800 13px "Inter", sans-serif; display: flex; align-items: center; justify-content: center; border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,.45); }
 .rd-ic.out { border-color: #d92626; animation: blink 1s infinite; } .rd-ic.old { opacity: .45; }
 .rd-ic em { position: absolute; top: 34px; left: 50%; transform: translateX(-50%); font-style: normal; font-size: 12px; font-weight: 800; color: #111; background: rgba(255,255,255,.92); padding: 1px 6px; border-radius: 8px; white-space: nowrap; }
@@ -219,9 +220,9 @@ window.T7G_onRoute = (rt) => { setRoute(rt, { keepView: !!RT }); $("hint").hidde
 // ---------------------------------------------------------------- GPS & Mitfahrer auf der Karte
 window.T7G_onGps = (g) => {
   me = { lat: g.lat, lon: g.lon, spd: g.spd, brg: g.brg, acc: g.acc, spdAvg: me && me.spdAvg ? (g.spd > 10 ? me.spdAvg + (g.spd - me.spdAvg) * .03 : me.spdAvg) : g.spd };
-  if (!meMk) meMk = L.marker([g.lat, g.lon], { icon: meIcon, zIndexOffset: 1000, interactive: false }).addTo(map); else meMk.setLatLng([g.lat, g.lon]);
-  const ar = document.getElementById("meArrow"); if (ar) ar.setAttribute("transform", `rotate(${g.brg || 0} 17 17)`), ar.style.opacity = g.brg != null ? 1 : .35;
-  if (follow) map.setView([g.lat, g.lon], map.getZoom() < 12 ? 15 : map.getZoom(), { animate: true });
+  if (!meMk) meMk = L.marker([g.lat, g.lon], { icon: meIcon, zIndexOffset: 1000, interactive: false }).addTo(map); else G.glide(meMk, [g.lat, g.lon], 1000);
+  const ar = document.getElementById("meArrow"); if (ar && g.brg != null) { let r = g.brg, prev = ar._r ?? r; while (r - prev > 180) r -= 360; while (prev - r > 180) r += 360; ar._r = r; ar.style.transform = `rotate(${r}deg)`; } if (ar) ar.style.opacity = g.brg != null ? 1 : .35;
+  if (follow) { if (map.getZoom() < 12) map.setView([g.lat, g.lon], 15); else map.panTo([g.lat, g.lon], { animate: true, duration: 1, easeLinearity: 1, noMoveStart: true }); }
   LS.set("sm_pos", [+g.lat.toFixed(4), +g.lon.toFixed(4)]);
   hud();
 };
@@ -235,8 +236,8 @@ function riders() {
     const html = G.riderHtml(m.n, m.k, G.colorOf(m.uid), (m.out ? "out" : "") + (now - m.rx > 60000 ? " old" : ""), m.b, G.gapShort(m));
     let mk = mks.get(m.uid);
     const isz = m.k ? [56, 40] : [34, 34], ian = m.k ? [28, 30] : [17, 17];
-    if (!mk) { mk = L.marker([m.la, m.lo], { icon: L.divIcon({ className: "", iconSize: isz, iconAnchor: ian, html }) }).addTo(map); mk.on("click", () => G.open()); mk._h = html; mks.set(m.uid, mk); }
-    else { mk.setLatLng([m.la, m.lo]); if (mk._h !== html) { mk.setIcon(L.divIcon({ className: "", iconSize: isz, iconAnchor: ian, html })); mk._h = html; } }
+    if (!mk) { mk = L.marker([m.la, m.lo], { icon: L.divIcon({ className: "", iconSize: isz, iconAnchor: ian, html }) }).addTo(map); mk.on("click", () => G.open()); mk._h = html; mk._t = m.t; mks.set(m.uid, mk); }
+    else { G.glideMember(mk, m); if (mk._h !== html) { mk.setIcon(L.divIcon({ className: "", iconSize: isz, iconAnchor: ian, html })); mk._h = html; } }
   }
   for (const [u, mk] of mks) if (!seen.has(u)) { mk.remove(); mks.delete(u); }
   $("bAll").hidden = !mks.size;
