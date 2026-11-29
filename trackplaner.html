@@ -681,9 +681,9 @@ async function wmtRoutes(s, w, n, e) {
 const INOF = { box: new Map() }, SB_INOF_COL = "#8e24ff", SB_OWN_COL = "#00b8d4";
 async function inofTrails(overpass, s, w, n, e) {
   const key = [s, w, n, e].map((v) => (Math.round(v * 20) / 20).toFixed(2)).join(","); if (INOF.box.has(key)) return INOF.box.get(key);
-  try { const c = JSON.parse(localStorage.getItem("inof4" + key) || "null"); if (c && Date.now() - c.t < 7 * 864e5) { INOF.box.set(key, c.r); return c.r; } } catch (er) {}
+  try { const c = JSON.parse(localStorage.getItem("inof5" + key) || "null"); if (c && Date.now() - c.t < 7 * 864e5) { INOF.box.set(key, c.r); return c.r; } } catch (er) {}
   const out = await inofFetch(overpass, s, w, n, e);
-  INOF.box.set(key, out); try { localStorage.setItem("inof4" + key, JSON.stringify({ t: Date.now(), r: out })); } catch (er) {}
+  INOF.box.set(key, out); try { localStorage.setItem("inof5" + key, JSON.stringify({ t: Date.now(), r: out })); } catch (er) {}
   return out;
 }
 async function inofFetch(overpass, s, w, n, e) {
@@ -720,7 +720,7 @@ async function inofFetch(overpass, s, w, n, e) {
     else if (!track) loose.push({ d, est, flow, line, osm: el.id }); }
   // unbenannte Stücke, die sich an den Enden berühren, zu einem Trail verbinden (OSM teilt Wege oft in viele Teile)
   const key = (p) => p[0] + "," + p[1], par = loose.map((_, i) => i), f = (i) => par[i] === i ? i : (par[i] = f(par[i])), at = new Map();
-  loose.forEach((x, i) => { for (const p of [x.line[0], x.line[x.line.length - 1]]) { const k = key(p); if (at.has(k)) par[f(i)] = f(at.get(k)); else at.set(k, i); } });
+  loose.forEach((x, i) => { for (const p of [x.line[0], x.line[x.line.length - 1]]) { const k = (x.rough ? "r" : "p") + key(p); if (at.has(k)) par[f(i)] = f(at.get(k)); else at.set(k, i); } });   // raue Wege nie mit Pfaden zusammenlegen
   const grp = new Map(); loose.forEach((x, i) => { const r = f(i); if (!grp.has(r)) grp.set(r, { name: "", flow: false, d: -1, est: true, lines: [], osm: x.osm, track: false, named: false, rough: true }); const g = grp.get(r);
     g.lines.push(x.line); g.rough = g.rough && !!x.rough; if (x.d > g.d || (x.d === g.d && !x.est)) { g.d = x.d; g.est = x.est; } g.flow = g.flow || x.flow; });
   const len = (r) => r.lines.reduce((a, l) => { for (let i = 1; i < l.length; i++) a += sbDist(l[i - 1], l[i]); return a; }, 0);
@@ -764,7 +764,7 @@ const sbTrailOk = (r, f) => !f || (sbCatOn(sbCat(r), f) && (r.d >= (f.d || 0) ||
 // Misslingt die Abfrage, wird nach 15 s erneut versucht. Schon gesehene Gegenden erscheinen sofort.
 const INOFV = { cells: new Map(), fly: [], busy: false, retry: 0, G: .1, msg: "" };   // fly: laufende Abfragen [{ya, xa, yb, xb}] – höchstens 2
 function inofCell(k) { if (INOFV.cells.has(k)) return INOFV.cells.get(k);
-  try { const c = JSON.parse(localStorage.getItem("inofc4" + k) || "null"); if (c && Date.now() - c.t < 7 * 864e5) { INOFV.cells.set(k, c.r); return c.r; } } catch (er) {}
+  try { const c = JSON.parse(localStorage.getItem("inofc5" + k) || "null"); if (c && Date.now() - c.t < 7 * 864e5) { INOFV.cells.set(k, c.r); return c.r; } } catch (er) {}
   return null; }
 function inofView(overpass, s, w, n, e, onUpd) {
   const G = INOFV.G, y0 = Math.floor(s / G), y1 = Math.floor(n / G), x0 = Math.floor(w / G), x1 = Math.floor(e / G), cy = (s + n) / 2 / G, cx = (w + e) / 2 / G;
@@ -785,7 +785,7 @@ function inofView(overpass, s, w, n, e, onUpd) {
       const per = new Map(); for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) per.set(y + "," + x, []);
       for (const t of r) { const by = new Map(); for (const l of t.lines) { const k = Math.floor(l[0][0] / G) + "," + Math.floor(l[0][1] / G); if (!per.has(k)) continue; if (!by.has(k)) by.set(k, []); by.get(k).push(l); }
         for (const [k, ls] of by) per.get(k).push(Object.assign({}, t, { lines: ls })); }
-      for (const [k, v] of per) { INOFV.cells.set(k, v); try { localStorage.setItem("inofc4" + k, JSON.stringify({ t: Date.now(), r: v })); } catch (er) {} }
+      for (const [k, v] of per) { INOFV.cells.set(k, v); try { localStorage.setItem("inofc5" + k, JSON.stringify({ t: Date.now(), r: v })); } catch (er) {} }
       INOFV.retry = 0; INOFV.msg = r.length + " Trails geladen"; INOFV.msgT = Date.now();
     }).catch((e) => { const m = /pausiert noch (\d+)/.exec((e && e.message) || "");   // App: gemeinsame Server-Pause nach Überlastung abwarten
       INOFV.retry = Date.now() + (m ? (+m[1] + 2) * 1000 : 10000); INOFV.msg = ""; })
@@ -794,7 +794,7 @@ function inofView(overpass, s, w, n, e, onUpd) {
   // Höhen für Kacheln nachladen, die noch keine haben (eine Abfrage nach der anderen), dann Kachel neu speichern
   if (INOFV.height && !INOFV.hbusy && Date.now() > (INOFV.hretry || 0)) { const k = [...new Set(out.filter((r) => r.dh == null).map((r) => r._c))].find(Boolean);
     if (k) { INOFV.hbusy = true; const c = INOFV.cells.get(k) || [];
-      inofHeights(INOFV.height, c).then(() => { try { localStorage.setItem("inofc4" + k, JSON.stringify({ t: Date.now(), r: c })); } catch (er) {} })
+      inofHeights(INOFV.height, c).then(() => { try { localStorage.setItem("inofc5" + k, JSON.stringify({ t: Date.now(), r: c })); } catch (er) {} })
         .catch(() => { INOFV.hretry = Date.now() + 20000; }).finally(() => { INOFV.hbusy = false; onUpd && onUpd(); }); } }
   return out;
 }
@@ -807,7 +807,7 @@ function inofMsg() {
 // „Hier Trails neu laden“: gespeicherte Kacheln im Ausschnitt verwerfen, beim nächsten Zeichnen frisch von OpenStreetMap holen
 function inofReload(s, w, n, e) {
   const G = INOFV.G; let k = 0;
-  for (let y = Math.floor(s / G); y <= Math.floor(n / G); y++) for (let x = Math.floor(w / G); x <= Math.floor(e / G); x++) { const key = y + "," + x; if (INOFV.cells.delete(key)) k++; try { localStorage.removeItem("inofc4" + key); } catch (er) {} }
+  for (let y = Math.floor(s / G); y <= Math.floor(n / G); y++) for (let x = Math.floor(w / G); x <= Math.floor(e / G); x++) { const key = y + "," + x; if (INOFV.cells.delete(key)) k++; try { localStorage.removeItem("inofc5" + key); } catch (er) {} }
   INOF.box.clear(); INOFV.retry = 0; INOFV.hretry = 0; INOFV.fly = []; INOFV.busy = false; INOFV.msg = "⟳ lade Trails …"; return k;   // laufende Abfragen nicht abwarten
 }
 // eigene Trails (lokal gespeichert): [{name, lines:[[lat,lon]…]}]
