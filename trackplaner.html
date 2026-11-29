@@ -71,6 +71,31 @@
   .list button { text-align: left; }
   .trcat { flex: 1 1 auto; padding: 8px 10px; font-size: 13px; opacity: .6; }
   .trcat.on { opacity: 1; background: var(--acc); color: #fff; }
+  /* Werkzeugleiste in der Karte (iPhone immer, sonst im Vollbild) und Vollbildmodus */
+  .mbar { display: none; position: absolute; left: 8px; right: 8px; bottom: 22px; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; background: rgba(15,19,24,.9); padding: 6px; border-radius: 14px; z-index: 3; }
+  .mbar::-webkit-scrollbar { display: none; }
+  .mbar button { flex: none; min-width: 58px; height: 52px; border: 0; border-radius: 10px; background: transparent; color: #fff; font: 700 11px Inter, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0 8px; }
+  .mbar button span { font-size: 19px; line-height: 1; }
+  .mbar button.on { background: var(--acc); }
+  .mbar button:disabled { opacity: .35; }
+  .mbar .sep { flex: none; width: 1px; background: rgba(255,255,255,.18); margin: 6px 2px; }
+  .fsstat { display: none; position: absolute; left: 50%; transform: translateX(-50%); top: 10px; background: rgba(15,19,24,.88); color: #fff; padding: 7px 12px; border-radius: 10px; font: 700 13px Inter, sans-serif; white-space: nowrap; z-index: 3; pointer-events: none; }
+  .fsstat:empty { display: none !important; }
+  body.fs { overflow: hidden; }
+  body.fs .map { position: fixed; inset: 0; z-index: 50; border-radius: 0; height: 100vh; height: 100dvh; min-height: 0; }
+  body.fs .mbar { display: flex; bottom: max(22px, calc(env(safe-area-inset-bottom) + 14px)); left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); }
+  body.fs .fsstat { display: block; left: auto; transform: none; right: calc(max(10px, env(safe-area-inset-right)) + 58px); top: calc(max(10px, env(safe-area-inset-top)) + 50px); }
+  body.fs .hint { font-size: 12px; padding: 6px 10px; }
+  body.fs .layers { top: max(10px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left)); }
+  body.fs .zoom { top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); }
+  body.fs .legend { top: calc(max(10px, env(safe-area-inset-top)) + 48px); }
+  body.fs .hint, body.fs .mbar ~ .hint { bottom: calc(max(22px, env(safe-area-inset-bottom) + 14px) + 74px); }
+  body.fs .attr { bottom: max(4px, env(safe-area-inset-bottom)); }
+  #fsBtn.on { background: var(--acc); }
+  @media (max-width: 600px) {
+    .mbar { display: flex; }
+    .hint { bottom: 96px; }
+  }
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: rgba(10,13,17,.94); color: #fff; padding: 10px 18px; border-radius: 99px; font-weight: 600; opacity: 0; transition: opacity .25s; pointer-events: none; z-index: 10; }
   @media (max-width: 820px) {
     .app { grid-template-columns: 1fr; grid-template-rows: auto minmax(55vh, 1fr) auto; height: auto; min-height: 100%; }
@@ -101,7 +126,9 @@
   <div class="map" id="map">
     <canvas id="c"></canvas>
     <div class="layers" id="layers"></div>
-    <div class="zoom"><button id="zi" title="Hineinzoomen">+</button><button id="zo" title="Herauszoomen">−</button><button id="fit" title="Ganzen Track zeigen">⤢</button></div>
+    <div class="zoom"><button id="zi" title="Hineinzoomen">+</button><button id="zo" title="Herauszoomen">−</button><button id="fit" title="Ganzen Track zeigen">⤢</button><button id="fsBtn" title="Vollbild zum Planen">⛶</button></div>
+    <div class="fsstat" id="fsStat"></div>
+    <div class="mbar" id="mBar"></div>
     <div class="hint" id="hint"></div>
     <div class="legend" id="legend"><b>☰ Legende</b></div>
     <div class="attr" id="attr"></div>
@@ -944,6 +971,9 @@ function ui() {
   $("stats").innerHTML = E.pts.length ? `<b>${de(km, km < 100 ? 1 : 0)}</b> km · ${E.pts.length} Punkte${up > 0 ? ` · ↑ ${de(up)} m` : ""}${E.wpts.length ? ` · ${E.wpts.length} Wegpunkte` : ""}` : (TOUCH ? "Auf die Karte tippen" : "Auf die Karte klicken") + " oder eine GPX öffnen";
   $("file").textContent = E.pts.length ? `${E.name}${E.saved ? "" : " · nicht gespeichert"}` : "kein Track geladen";
   $("tools").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.t === E.tool));
+  $("mBar").querySelectorAll("button[data-t]").forEach((b) => b.classList.toggle("on", b.dataset.t === E.tool));
+  if ($("mUndo")) { $("mUndo").disabled = $("undo").disabled; $("mRedo").disabled = $("redo").disabled; $("mSnap").classList.toggle("on", !!E.snap); $("mSnap").innerHTML = `<span>🧲</span>${!E.snap ? "Frei" : E.mode === "road" ? "Straße" : E.mode === "single" ? "Single" : "Offroad"}`; }
+  $("fsStat").innerHTML = E.pts.length ? $("stats").innerHTML.split(" · ").filter((x) => !/Punkte/.test(x)).join(" · ") : "";
   $("layers").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.l === E.layer));
   $("hint").textContent = tTxt(TOOLS[E.tool][2]) + (E.tool === "erase" || E.tool === "sel" ? " · Karte verschieben: anderes Werkzeug wählen" : TOUCH ? " · wischen verschiebt, zwei Finger zoomen" : " · ziehen verschiebt die Karte");
   $("attr").textContent = LAYERS[E.layer].attr;
@@ -957,6 +987,18 @@ function ui() {
 }
 $("tools").innerHTML = Object.entries(TOOLS).map(([k, [ic, lb]], i) => `<button class="b" data-t="${k}" title="Taste ${i + 1}"><span>${ic}</span>${lb}</button>`).join("");
 $("tools").querySelectorAll("button").forEach((b) => b.onclick = () => { E.tool = b.dataset.t; E.sel = -1; ui(); });
+// Werkzeugleiste direkt in der Karte: Werkzeuge, Rückgängig, Wiederholen, An Wege, Speichern, Vollbild verlassen
+$("mBar").innerHTML = Object.entries(TOOLS).map(([k, [ic, lb]]) => `<button type="button" data-t="${k}"><span>${ic}</span>${lb}</button>`).join("") +
+  `<i class="sep"></i><button type="button" id="mUndo"><span>↶</span>Zurück</button><button type="button" id="mRedo"><span>↷</span>Vor</button>` +
+  `<button type="button" id="mSnap"><span>🧲</span>An Wege</button><button type="button" id="mSave"><span>⤓</span>GPX</button><button type="button" id="mFs"><span>⛶</span>Vollbild</button>`;
+$("mBar").querySelectorAll("button[data-t]").forEach((b) => b.onclick = () => { E.tool = b.dataset.t; E.sel = -1; ui(); });
+$("mUndo").onclick = () => $("undo").click(); $("mRedo").onclick = () => $("redo").click(); $("mSnap").onclick = () => $("snap").click(); $("mSave").onclick = () => $("save").click();
+function setFs(on) {
+  document.body.classList.toggle("fs", on); $("fsBtn").classList.toggle("on", on);
+  $("mFs").innerHTML = on ? "<span>✓</span>Fertig" : "<span>⛶</span>Vollbild"; $("fsBtn").textContent = on ? "✕" : "⛶"; $("fsBtn").title = on ? "Vollbild verlassen" : "Vollbild zum Planen";
+  if (on) window.scrollTo(0, 0); E.dirty = true; setTimeout(() => { E.dirty = true; }, 350);
+}
+$("fsBtn").onclick = $("mFs").onclick = () => setFs(!document.body.classList.contains("fs"));
 $("layers").innerHTML = Object.entries(LAYERS).map(([k, l]) => `<button data-l="${k}">${l.t}</button>`).join("");
 $("layers").querySelectorAll("button").forEach((b) => b.onclick = () => { E.layer = b.dataset.l; E.z = Math.min(E.z, LAYERS[E.layer].max); ui(); });
 $("zi").onclick = () => zoomAt(1, cv.clientWidth / 2, cv.clientHeight / 2); $("zo").onclick = () => zoomAt(-1, cv.clientWidth / 2, cv.clientHeight / 2); $("fit").onclick = fit;
@@ -985,6 +1027,7 @@ $("save").onclick = download;
 $("name").onclick = () => { const n = prompt("Name des Tracks", E.name); if (n) { E.name = n.trim(); E.saved = false; ui(); } };
 window.addEventListener("beforeunload", (e) => { if (!E.saved && E.pts.length > 1) { e.preventDefault(); e.returnValue = ""; } });
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && document.body.classList.contains("fs") && !document.querySelector("dialog[open]")) { setFs(false); return; }
   if (e.target.tagName === "INPUT" || $("dlg").open) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); }
