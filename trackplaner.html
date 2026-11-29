@@ -1221,11 +1221,11 @@ const XC_ROAD = /^(motorway|trunk|primary|secondary|tertiary|minor|service|rail|
 const XC_OVP = ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"];
 async function xcOvp(s, w, n, e) {
   const key = [s, w, n, e].map((v) => v.toFixed(4)).join(","); if (XCT.ovp.has(key)) return XCT.ovp.get(key);
-  const q = `[out:json][timeout:12][bbox:${key}];(way[barrier~"^(fence|wall|retaining_wall|city_wall|guard_rail)$"];way[natural~"^(cliff|wetland|scree)$"];way[highway=raceway];way[leisure=track][sport~"moto|enduro|trial"];);out geom tags;`;
+  const q = `[out:json][timeout:12][bbox:${key}];(way[barrier~"^(fence|wall|retaining_wall|city_wall|guard_rail)$"];way[natural~"^(cliff|wetland|scree)$"];way[highway=raceway];way[leisure=track][sport~"moto|enduro|trial"];way[building];);out geom tags;`;
   const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 15000); let res = null;
   try { const j = await Promise.any(XC_OVP.map(async (u) => { const r = await fetch(u, { method: "POST", body: "data=" + encodeURIComponent(q), signal: ac.signal }); if (!r.ok) throw 0; const d = await r.json(); if (!d.elements) throw 0; return d; }));
-    res = { bar: [], cliff: [], soft: [], off: [] };
-    for (const el of j.elements) { if (!el.geometry) continue; const l = el.geometry.map((p) => [p.lat, p.lon]), t = el.tags || {}; if (t.highway === "raceway" || t.leisure === "track") res.off.push(l); else if (t.natural === "cliff") res.cliff.push(l); else if (t.barrier) res.bar.push(l); else res.soft.push(l); }
+    res = { bar: [], cliff: [], soft: [], off: [], bld: [] };
+    for (const el of j.elements) { if (!el.geometry) continue; const l = el.geometry.map((p) => [p.lat, p.lon]), t = el.tags || {}; if (t.highway === "raceway" || t.leisure === "track") res.off.push(l); else if (t.natural === "cliff") res.cliff.push(l); else if (t.barrier) res.bar.push(l); else if (t.building) res.bld.push(l); else res.soft.push(l); }
     XCT.ovp.set(key, res);
   } catch (er) {} clearTimeout(tm); ac.abort(); return res;
 }
@@ -1289,6 +1289,7 @@ async function xcBuild() {
         l.forEach((q, a) => { const key = q[0].toFixed(7) + "," + q[1].toFixed(7), o = nodes.get(key) || { d: 0, r: false, p: q }; o.d += (a === 0 || a === l.length - 1) ? 1 : 2; if (rd) o.r = true; nodes.set(key, o); }); }
       for (const l of v.rivers) { const id = "w" + l[0] + "" + l[l.length - 1]; if (seen.has(id)) continue; seen.add(id); const big = /^(river|canal)$/.test(l.k); line(l, big ? 2 : 1, (k) => { river[k] = Math.max(river[k], big ? 2 : 1); }); } }
     // Offizielle Strecken (Raceway/Motocross): bevorzugte Linie. Zäune/Mauern: nur dort offen, wo ein Weg sie kreuzt. Felskanten, Moor, Geröll: gesperrt
+    if (ovp) for (const r of ovp.bld) { line(r, 0, (k) => { block[k] = 1; }); if (r.length > 3) fillPoly(r, (k) => { block[k] = 1; }); }
     const offL = ovp && ovp.off.length ? ovp.off : offV; for (const l of offL) line(l, 0, (k) => { off[k] = 1; if (block[k] === 1) block[k] = 0; });
     if (ovp) { const gate = new Uint8Array(N), cx2 = (p) => (p[1] - w) * kx / C, cy2 = (p) => (n - p[0]) * ky / C;
       for (const b of ovp.bar) { let s2 = 90, n2 = -90, w2 = 180, e2 = -180; for (const p of b) { s2 = Math.min(s2, p[0]); n2 = Math.max(n2, p[0]); w2 = Math.min(w2, p[1]); e2 = Math.max(e2, p[1]); }
@@ -1347,7 +1348,7 @@ async function xcBuild() {
       if (!done[tK]) return null; const path = []; for (let u = tK; u !== -1; u = prev[u]) path.push(u); return path.reverse(); };
     st("Suche die Linie …"); await new Promise((r) => setTimeout(r, 0));
     // Runde: nach der offiziellen Strecke (falls vorhanden) ein Ring durch interessantes Gelände. Start liegt möglichst auf dem Ring (keine Stichstrecke), Radius wird auf die Wunschlänge nachgeregelt
-    const rem = Lm - Lo, rc = Math.sqrt(cen[2] / Math.PI), P0 = tw.length ? tw[tw.length - 1] : S, ring = !tw.length || rem > Math.max(600, .25 * Lm);
+    const rem = Lm - Lo, rc = Math.sqrt(cen[2] / Math.PI), P0 = tw.length ? tw[tw.length - 1] : S, ring = !tw.length || rem > Math.max(1500, .4 * Lm);
     const plan = (R) => { const wps = tw.length ? tw.slice() : [S];
       if (ring) { const nW = Math.max(3, Math.min(8, Math.round(rem / 2500) + 2)); let dx = cen[0] - P0[0], dy = cen[1] - P0[1]; const dl = Math.hypot(dx, dy); if (dl < 1) { dx = 1; dy = 0; } else { dx /= dl; dy /= dl; }
         const t = Math.max(0, Math.min(R, dl + .9 * rc - R)), mi = P0[0] + t * dx, mj = P0[1] + t * dy, a0 = Math.atan2(-dy, -dx), rs = Math.max(4, R * .4);
@@ -1355,7 +1356,7 @@ async function xcBuild() {
           for (let t2 = 0; t2 < 400; t2++) { const i = Math.round(ci + (Math.random() * 2 - 1) * rs), j = Math.round(cj + (Math.random() * 2 - 1) * rs); if (!okC(i, j)) continue; const sc = interest[j * W + i] + .3 * forest[j * W + i] - .35 * Math.hypot(i - ci, j - cj) / rs; if (sc > bs) { bs = sc; best = [i, j]; } }
           if (best && !wps.some((p) => Math.hypot(p[0] - best[0], p[1] - best[1]) < 5)) wps.push(best); } }
       wps.push(S); if (wps.length < 4) return null; used.fill(0); let cells = [];
-      for (let q = 0; q + 1 < wps.length; q++) { const p = astar(wps[q], wps[q + 1]); if (!p) continue; for (const k of p) used[k] += off[k] ? .3 : 1.5; cells = cells.concat(cells.length ? p.slice(1) : p); }
+      for (let q = 0; q + 1 < wps.length; q++) { const p = astar(wps[q], wps[q + 1]); if (!p) continue; for (const k of p) used[k] += 1.5; cells = cells.concat(cells.length ? p.slice(1) : p); }
       let L = 0; for (let q = 1; q < cells.length; q++) L += (Math.abs(cells[q] - cells[q - 1]) === 1 || Math.abs(cells[q] - cells[q - 1]) === W) ? C : C * 1.414; return { cells, L }; };
     let R = Math.max(4, Math.min(rem / (2 * Math.PI) / 1.25 / C, .8 * rc)), bestR = null;
     for (let tr = 0; tr < 3; tr++) { const r = plan(R); if (!r) break; if (!bestR || Math.abs(r.L - Lm) < Math.abs(bestR.L - Lm)) bestR = r; if (!ring || Math.abs(r.L / Lm - 1) < .12) break;
