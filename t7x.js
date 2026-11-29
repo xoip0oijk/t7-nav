@@ -286,11 +286,14 @@ function target() {
 }
 // Kartenkacheln (Topo, wie in der App; der Service Worker hält sie für unterwegs im Speicher)
 const TILE = {}; let tileN = 0, frame = 0;
+// iPhone-App und Android-App: der Kachel-Speicher der App (auch ohne Netz, was schon einmal geladen war); Browser: direkt
+const tileUrl = (z, x, y) => window.T7IOS ? `t7tiles://tiles/topo/${z}/${x}/${y}.png` : APK ? `https://${"abc"[(x + y) % 3]}.t7tiles.local/topo/${z}/${x}/${y}.png` : `https://tile.opentopomap.org/${z}/${x}/${y}.png`;
 function tileImg(z, x, y) {
   const k = `${z}/${x}/${y}`; let t = TILE[k];
   if (t && t.err && Date.now() - t.t0 > 30000) { delete TILE[k]; tileN--; t = null; }   // fehlgeschlagene Kachel später erneut versuchen
   if (!t) { if (tileN > 260) for (const q in TILE) if (TILE[q].u < frame - 3) { delete TILE[q]; tileN--; }   // nur lange nicht gebrauchte Kacheln verwerfen
-    t = TILE[k] = new Image(); tileN++; t.t0 = Date.now(); t.onerror = () => { t.err = true; }; t.src = `https://tile.opentopomap.org/${k}.png`; }
+    t = TILE[k] = new Image(); tileN++; t.t0 = Date.now(); t.onerror = () => { t.err = true; }; if (window.T7WEB && !window.T7IOS) t.crossOrigin = "anonymous";   // Browser/iPhone: nur so legt der Service Worker die Kachel für unterwegs ab
+    t.src = tileUrl(z, x, y); }
   t.u = frame;
   return t.err ? false : t.complete && t.naturalWidth ? t : null;
 }
@@ -524,7 +527,7 @@ function sosMenu() {
   const p = posText();
   if (!p) { sheet("Standort", "<p>Noch keine Position – GPS braucht freie Sicht zum Himmel. Im Notfall: <b>112</b> wählen, das Handy übermittelt den Standort beim Notruf in der Regel automatisch (dafür braucht es irgendein Mobilfunknetz).</p>", (APK ? [] : [{ icon: "☎", label: "112 anrufen", acc: true, fn: () => { location.href = "tel:112"; } }]).concat([{ icon: "←", label: "Schließen", fn: () => {} }])); return; }
   sheet("Mein Standort", `<div class="xnum coords">${p.la}, ${p.lo}</div><p>${p.old ? "<b data-c='warn'>Achtung: letzte bekannte Position, gerade kein GPS.</b> " : ""}Dezimalgrad (Breite, Länge) – so kann sie jeder in eine Karten-App eingeben.</p>`, [
-    { icon: "⇪", label: "Teilen (WhatsApp, Nachricht …)", acc: true, fn: async () => { try { if (navigator.share) await navigator.share({ text: p.txt }); else { await navigator.clipboard.writeText(p.txt); xtoast("Kopiert – in eine Nachricht einfügen"); } } catch (e) { if (e && e.name !== "AbortError") xtoast("Teilen nicht möglich"); } } },
+    { icon: "⇪", label: "Teilen (WhatsApp, Nachricht …)", acc: true, fn: async () => { try { if (navigator.share) await navigator.share({ text: p.txt }); else if (window.T7IOS && window.Android.shareFile) window.Android.shareFile("Standort.txt", p.txt, "text/plain", false); else { await navigator.clipboard.writeText(p.txt); xtoast("Kopiert – in eine Nachricht einfügen"); } } catch (e) { if (e && e.name !== "AbortError") xtoast("Teilen nicht möglich"); } } },
     { icon: "⧉", label: "Kopieren", fn: async () => { try { await navigator.clipboard.writeText(p.txt); xtoast("Standort kopiert"); } catch { xtoast("Kopieren nicht möglich"); } } },
   ].concat(APK ? [] : [
     { icon: "✉", label: "Als SMS schreiben", fn: () => { location.href = "sms:" + (IOS ? "&" : "?") + "body=" + encodeURIComponent(p.txt); } },
@@ -540,6 +543,7 @@ function gpxText() {
 async function shareGpx() {
   if (T.pts.length < 2 && !T.marks.length) { xtoast("Noch keine Spur und keine Punkte"); return; }
   const d = new Date(T.t0 || Date.now()), fn = `hardenduro-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}.gpx`;
+  if (window.T7IOS && window.Android && window.Android.shareFile) { window.Android.shareFile(fn, gpxText(), "application/gpx+xml", false); return; }   // iPhone-App: Teilen-Dialog des Systems
   const file = new File([gpxText()], fn, { type: "application/gpx+xml" });
   try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: fn }); return; } } catch (e) { if (e && e.name === "AbortError") return; }
   if (APK) { xtoast("In der Android-App: Aufnahme über „Menü“ der App speichern und teilen"); return; }
