@@ -185,7 +185,7 @@ function overpassQuery(mode, lat, lon, r) {
     : `way["highway"~"^(track|unclassified|tertiary|secondary|primary|residential|living_street|service|road)$"]["service"!~"^(parking_aisle|driveway|drive-through)$"]["area"!="yes"]${A};
        way["highway"~"^(path|bridleway)$"]["motorcycle"~"^(yes|permissive|designated)$"]${A};
        way["highway"~"^(path|bridleway)$"]["motor_vehicle"~"^(yes|permissive|designated)$"]${A};`;
-  return `[out:json][timeout:180][maxsize:1073741824];
+  return `[out:json][timeout:180];
 (${ways})->.w;
 .w out body qt;
 .w >; out skel qt;
