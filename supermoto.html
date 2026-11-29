@@ -8,6 +8,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0b1220">
 <title>T7 Supermoto</title>
+<link rel="manifest" href="supermoto.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Supermoto">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
 <link rel="stylesheet" href="lib/leaflet/leaflet.css">
@@ -37,6 +39,12 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); f
 .bar #bGrp.ok { background: var(--ok); } .bar #bGrp.bad { background: var(--bad); } .bar #bGrp.idle { background: var(--acc); }
 .fab { position: fixed; right: 10px; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 82px); z-index: 500; width: 62px; min-height: 62px; font-size: 26px; }
 .fab.on { background: var(--acc); }
+.fab.f2 { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 152px); font-size: 22px; }
+.fab.f3 { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 222px); font-size: 22px; }
+.fab[hidden] { display: none; }
+.fab.fs { bottom: auto; top: calc(max(10px, env(safe-area-inset-top)) + 92px); width: 52px; min-height: 52px; font-size: 22px; }
+body.full .hud > div, body.full .bar button, body.full .fab { background: rgba(11,18,32,.72); }
+#rs .how { font-size: 16px; line-height: 1.5; margin: 0; padding-left: 22px; } #rs .how li { margin: 8px 0; }
 .hint { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 450; width: min(88vw, 400px); background: var(--tile); border-radius: 22px; padding: 20px; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
 .hint h2 { margin: 0 0 6px; font: 800 30px "Saira Condensed", sans-serif; letter-spacing: .02em; }
 .hint p { margin: 0 0 14px; font-size: 15px; line-height: 1.45; color: #d5dde8; }
@@ -70,6 +78,9 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); f
 </div>
 <div class="off" id="hOff" hidden></div>
 <button class="fab on" id="bFollow" title="Karte folgt mir">◎</button>
+<button class="fab f2" id="bLayer" title="Satellit / Karte">🗺</button>
+<button class="fab f3" id="bAll" title="Alle Fahrer zeigen" hidden>👥</button>
+<button class="fab fs" id="bFull" title="Vollbild">⛶</button>
 <div class="bar">
   <button id="bRoute"><span>🗺</span>Route</button>
   <button id="bGrp" class="idle"><span>👥</span><b id="bGrpT">Gruppe</b></button>
@@ -102,7 +113,16 @@ const G = window.T7G;
 // ---------------------------------------------------------------- Karte
 const start = LS.get("sm_pos", null) || LS.get("t7x_pos", null) || [48.14, 11.58];
 const map = L.map("map", { zoomControl: false, attributionControl: true }).setView(start, 13);
-L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
+const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+const LAYERS = {
+  sat: L.layerGroup([L.tileLayer(ESRI + "World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, maxNativeZoom: 18, attribution: "Bilder © Esri, Maxar, Earthstar Geographics" }), L.tileLayer(ESRI + "Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, maxNativeZoom: 18, opacity: .8 }), L.tileLayer(ESRI + "Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, maxNativeZoom: 18 })]),
+  map: L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }),
+};
+let layer = LS.get("sm_layer", "sat") === "map" ? "map" : "sat";
+LAYERS[layer].addTo(map);
+$("bLayer").textContent = layer === "sat" ? "🗺" : "🛰";
+$("bLayer").onclick = () => { map.removeLayer(LAYERS[layer]); layer = layer === "sat" ? "map" : "sat"; LAYERS[layer].addTo(map); LS.set("sm_layer", layer); $("bLayer").textContent = layer === "sat" ? "🗺" : "🛰"; };
+$("bAll").onclick = () => { const pts = [...mks.values()].map((m) => m.getLatLng()); if (me) pts.push(L.latLng(me.lat, me.lon)); if (!pts.length) return; follow = false; $("bFollow").classList.remove("on"); if (pts.length === 1) map.setView(pts[0], 16); else map.fitBounds(L.latLngBounds(pts), { padding: [60, 140], maxZoom: 17 }); };
 let follow = true;
 map.on("dragstart", () => { follow = false; $("bFollow").classList.remove("on"); });
 $("bFollow").onclick = () => { follow = true; $("bFollow").classList.add("on"); if (me) map.setView([me.lat, me.lon], Math.max(map.getZoom(), 15)); };
@@ -117,7 +137,7 @@ function setRoute(rt, opts = {}) {
   idx = 0; cum = [0];
   if (!RT) { LS.set("sm_cur", null); hud(); return; }
   for (let i = 1; i < RT.pts.length; i++) cum[i] = cum[i - 1] + distM(RT.pts[i - 1][0], RT.pts[i - 1][1], RT.pts[i][0], RT.pts[i][1]);
-  rtLine = L.polyline(RT.pts, { color: "#1474ff", weight: 7, opacity: .85 }).addTo(map);
+  rtLine = L.polyline(RT.pts, { color: "#2f8cff", weight: 7, opacity: .95 }).addTo(map);
   rtDone = L.polyline([], { color: "#7b8794", weight: 7, opacity: .9 }).addTo(map);
   rtStart = L.circleMarker(RT.pts[0], { radius: 8, color: "#fff", weight: 3, fillColor: "#0a9a52", fillOpacity: 1 }).addTo(map);
   if (!opts.keepView) { follow = false; $("bFollow").classList.remove("on"); map.fitBounds(rtLine.getBounds(), { padding: [40, 120] }); }
@@ -212,12 +232,14 @@ function riders() {
   for (const m of S.members.values()) {
     if (now - m.rx > 30 * 60e3) continue; seen.add(m.uid);
     const cls = "rd-ic" + (m.out ? " out" : "") + (now - m.rx > 60000 ? " old" : "");
-    const html = `<div class="${cls}" style="background:${G.colorOf(m.uid)}">${esc(G.initials(m.n))}<em>${esc(m.n)}</em></div>`;
+    const html = G.riderHtml(m.n, m.k, G.colorOf(m.uid), (m.out ? "out" : "") + (now - m.rx > 60000 ? " old" : ""), m.b, G.gapShort(m));
     let mk = mks.get(m.uid);
-    if (!mk) { mk = L.marker([m.la, m.lo], { icon: L.divIcon({ className: "", iconSize: [34, 34], iconAnchor: [17, 17], html }) }).addTo(map); mk.on("click", () => G.open()); mk._h = html; mks.set(m.uid, mk); }
-    else { mk.setLatLng([m.la, m.lo]); if (mk._h !== html) { mk.setIcon(L.divIcon({ className: "", iconSize: [34, 34], iconAnchor: [17, 17], html })); mk._h = html; } }
+    const isz = m.k ? [56, 40] : [34, 34], ian = m.k ? [28, 30] : [17, 17];
+    if (!mk) { mk = L.marker([m.la, m.lo], { icon: L.divIcon({ className: "", iconSize: isz, iconAnchor: ian, html }) }).addTo(map); mk.on("click", () => G.open()); mk._h = html; mks.set(m.uid, mk); }
+    else { mk.setLatLng([m.la, m.lo]); if (mk._h !== html) { mk.setIcon(L.divIcon({ className: "", iconSize: isz, iconAnchor: ian, html })); mk._h = html; } }
   }
   for (const [u, mk] of mks) if (!seen.has(u)) { mk.remove(); mks.delete(u); }
+  $("bAll").hidden = !mks.size;
   if (S.meet) { const ll = [S.meet.la, S.meet.lo]; if (!meetMk) meetMk = L.marker(ll, { icon: L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [6, 28], html: '<div style="font-size:28px">🏁</div>' }) }).addTo(map); else meetMk.setLatLng(ll); }
   else if (meetMk) { meetMk.remove(); meetMk = null; }
   // Gruppenknopf
@@ -238,6 +260,24 @@ function demoRoute() {   // passt zur Demo-Fahrt in t7g (erst Nordost, dann Süd
   setRoute({ name: "Demo-Runde", pts }, { noLib: true });
   follow = true; $("bFollow").classList.add("on"); map.setView(p, 15);
 }
+
+// ---------------------------------------------------------------- Vollbild
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const standalone = () => navigator.standalone || matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches;
+const canFs = () => !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+function syncFull() { const on = isFs() || standalone(); document.body.classList.toggle("full", on); $("bFull").hidden = standalone(); $("bFull").textContent = isFs() ? "✕" : "⛶"; setTimeout(() => map.invalidateSize(), 300); }
+$("bFull").onclick = async () => {
+  if (isFs()) { try { await (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch {} return; }
+  if (canFs() && !IOS) { try { const el = document.documentElement; await (el.requestFullscreen || el.webkitRequestFullscreen).call(el, { navigationUI: "hide" }); } catch {} if (isFs()) return; }
+  $("rsSh").innerHTML = `<h3>Vollbild auf dem iPhone</h3><p style="margin:0 0 10px;font-size:15px;color:#5f6b7a">Safari erlaubt Vollbild nur für Apps auf dem Home-Bildschirm. Einmal einrichten, dann startet Supermoto immer ohne Adressleiste:</p>
+    <ol class="how"><li>Unten in Safari auf <b>Teilen</b> tippen (Quadrat mit Pfeil ⬆︎)</li><li><b>„Zum Home-Bildschirm“</b> wählen, dann <b>Hinzufügen</b></li><li>Supermoto ab jetzt über das neue Symbol starten</li></ol>
+    <p style="font-size:14px;color:#5f6b7a">Gut zu wissen: Die Home-Bildschirm-App hat ihren eigenen Speicher, Name und Bike also dort einmal neu eingeben. Einen Gruppenlink aus WhatsApp lange antippen, kopieren und in der App unter „Gruppe → Schon einen Link bekommen?“ einfügen.</p>
+    <button class="it" data-a="close" style="justify-content:center">Verstanden</button>`;
+  $("rs").classList.add("on");
+};
+document.addEventListener("fullscreenchange", syncFull); document.addEventListener("webkitfullscreenchange", syncFull);
+syncFull();
 
 // ---------------------------------------------------------------- Start
 const cur = LS.get("sm_cur", null);

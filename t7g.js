@@ -1,6 +1,6 @@
 // =============================================================================================
 //  T7 Nav – Gruppenfahrt (t7g): Mitfahrer sehen sich gegenseitig, Warnung wenn jemand zurückfällt,
-//  Schnellnachrichten, Treffpunkt, Hilfe-Ruf – und der Mark-Spaß (abschaltbar).
+//  Schnellnachrichten, Treffpunkt, Hilfe-Ruf – und der Marc-Spaß (abschaltbar).
 //  Beitritt über einen Link (WhatsApp). Standorte laufen verschlüsselt (AES-GCM, Schlüssel nur im Link)
 //  über zwei öffentliche, kostenlose MQTT-Server – kein Konto, kein eigener Server nötig.
 //  Eigenständig: hängt sich nur an window.T7.update (GPS). app.js / web-bridge.js bleiben unverändert.
@@ -35,11 +35,62 @@ const COLORS = ["#1474ff", "#e5484d", "#12a150", "#f5a524", "#9b51e0", "#00a3bf"
 // ---------------------------------------------------------------- Einstellungen & Zustand
 const ME = Object.assign({ uid: "", name: "" }, LS.get("t7g_me", {}));
 if (!ME.uid) { ME.uid = rnd(10); LS.set("t7g_me", ME); }
-const CFG = Object.assign({ gap: 800, voice: true, sound: true, mark: true, markName: "Mark" }, LS.get("t7g_cfg", {}));
+const CFG = Object.assign({ gap: 800, voice: true, sound: true, mark: true, markName: "Marc", gview: "sat" }, LS.get("t7g_cfg", {}));
+if (CFG.markName === "Mark") CFG.markName = "Marc";   // er schreibt sich mit c
 const saveCfg = () => LS.set("t7g_cfg", CFG);
 let GRP = LS.get("t7g_grp", null);   // { id, key, title, t0 }
 const S = { members: new Map(), my: null, conns: [], meet: null, demo: null, view: null, sheet: null, seen: new Set(), lastPub: 0, hist: [], log: [], me: { out: false }, key: null, joke: { last: 0, turn: 0, next: 0 }, groupOk: true, outCount: 0 };
 const colorOf = (uid) => { let h = 0; for (const c of uid) h = (h * 31 + c.charCodeAt(0)) >>> 0; return COLORS[h % COLORS.length]; };
+// ---------------------------------------------------------------- Bike-Icons: Marke (Farbe) + Typ (Form), keine Original-Logos
+const BRANDS = [
+  ["ktm", "KTM", "#ff6a00", "#1b1b1b"], ["husq", "Husqvarna", "#f4f6fa", "#0b2a5b"], ["kawa", "Kawasaki", "#64c41f", "#111"], ["yama", "Yamaha", "#1e4bc4", "#f2f2f2"],
+  ["honda", "Honda", "#d61f26", "#f4f4f4"], ["suzuki", "Suzuki", "#ffd200", "#1a3fa0"], ["bmw", "BMW", "#f4f6fa", "#1c69d4"], ["ducati", "Ducati", "#d0101b", "#111"],
+  ["triumph", "Triumph", "#2a2d33", "#c9a227"], ["gasgas", "GasGas", "#e3001b", "#111"], ["beta", "Beta", "#e2231a", "#1d1d1d"], ["sherco", "Sherco", "#1b4aa8", "#d81e2a"],
+  ["aprilia", "Aprilia", "#151515", "#e1251b"], ["harley", "Harley", "#ff7a00", "#111"], ["sonst", "Andere", "#8a96a5", "#2b3138"],
+];
+const TYPES = [["enduro", "Enduro"], ["sumo", "Supermoto"], ["sport", "Sportler"], ["naked", "Naked"], ["reise", "Reise"], ["cruiser", "Cruiser"]];
+const BODY = {   // Seitenansicht, Fahrtrichtung rechts, viewBox 0 0 56 40
+  enduro: { w: [12, 31, 7.5, 44, 31, 7.5], body: "M7 21 L17 20 L22 17 L33 16 L38 13 L41 15 L36 22 L24 25 L15 25 Z", tank: "M23 17 L33 16 L32 20 L24 21 Z", fend: "M38 12 L50 15 L42 16 Z M3 18 L14 19 L9 21 Z", seat: "M10 19 L24 16.5", rider: [27, 9], fork: "M41 15 L44 31", knob: true },
+  sumo: { w: [12, 32, 7, 44, 32, 7], body: "M7 22 L17 21 L22 18 L33 17 L38 14 L41 16 L36 23 L24 26 L15 26 Z", tank: "M23 18 L33 17 L32 21 L24 22 Z", fend: "M39 18 L48 22 L41 21 Z M3 19 L14 20 L9 22 Z", seat: "M10 20 L24 17.5", rider: [27, 10], fork: "M41 16 L44 32", rim: true },
+  sport: { w: [12, 32, 6.5, 44, 32, 6.5], body: "M6 23 L14 19 L26 18 L36 14 L46 18 L45 25 L36 28 L20 28 L13 27 Z", tank: "M22 19 L31 17 L32 21 L23 22 Z", fend: "M38 14 L44 11 L46 17 Z", seat: "M9 20 L21 18", rider: [27, 11], fork: "M43 20 L44 32", low: true },
+  naked: { w: [12, 32, 7, 44, 32, 7], body: "M7 22 L16 20 L22 18 L33 17 L38 17 L40 20 L35 25 L24 27 L15 26 Z", tank: "M21 18 L33 16 L34 21 L23 22 Z", fend: "M38 21 L46 22 L41 23 Z", seat: "M9 20 L22 18", rider: [26, 10], fork: "M40 18 L44 32", lamp: true },
+  reise: { w: [12, 31, 7.5, 44, 31, 7.5], body: "M6 20 L16 19 L22 15 L33 14 L39 10 L43 13 L38 21 L25 25 L14 25 Z", tank: "M22 15 L33 14 L33 19 L23 20 Z", fend: "M40 10 L41 4 L44 9 Z M2 20 L11 18 L12 26 L3 26 Z", seat: "M9 18 L23 15", rider: [27, 7], fork: "M42 13 L44 31", box: true },
+  cruiser: { w: [11, 32, 7, 45, 32, 7], body: "M5 25 L14 24 L20 21 L32 21 L38 19 L41 21 L37 27 L22 29 L12 29 Z", tank: "M22 21 L32 20 L32 24 L23 25 Z", fend: "M39 22 L49 25 L42 25 Z", seat: "M8 23 L20 21", rider: [21, 13], fork: "M40 18 L45 32" },
+};
+const bikeOf = (k) => { const [b, t] = String(k || "").split("."); return { b: BRANDS.find((x) => x[0] === b) || null, t: BODY[t] ? t : "enduro" }; };
+function bikeSvg(k, rider, flip) {
+  const { b, t } = bikeOf(k), B = BODY[t], c1 = b ? b[2] : "#8a96a5", c2 = b ? b[3] : "#2b3138", [x1, y1, r1, x2, y2, r2] = B.w, light = /^#f/i.test(c1);
+  const wheel = (x, y, r) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#22262c"/><circle cx="${x}" cy="${y}" r="${r * .55}" fill="${B.rim ? c1 : "#c9d1da"}"/><circle cx="${x}" cy="${y}" r="${r * .18}" fill="#22262c"/>` + (B.knob ? Array.from({ length: 10 }, (_, i) => { const a = i * Math.PI / 5; return `<circle cx="${(x + Math.cos(a) * r).toFixed(1)}" cy="${(y + Math.sin(a) * r).toFixed(1)}" r="1.1" fill="#22262c"/>`; }).join("") : "");
+  const [hx, hy] = B.rider;
+  return `<svg viewBox="0 0 56 40" ${flip ? 'style="transform:scaleX(-1)"' : ""} xmlns="http://www.w3.org/2000/svg" stroke-linejoin="round" stroke-linecap="round">
+    ${B.box ? `<rect x="3" y="18" width="10" height="9" rx="2.5" fill="#3a4049"/>` : ""}
+    ${wheel(x1, y1, r1)}${wheel(x2, y2, r2)}
+    <path d="${B.fork}" stroke="#596270" stroke-width="2.4" fill="none"/>
+    <path d="M${hx - 1} ${hy + 4} L${hx - 6} ${hy + 11} L${hx + 3} ${hy + 12}" stroke="${rider}" stroke-width="4.2" fill="none"/>
+    <path d="${B.body}" fill="${c1}" stroke="${light ? "#9aa5b3" : "rgba(0,0,0,.25)"}" stroke-width=".8"/>
+    <path d="${B.tank}" fill="${c2}" opacity=".9"/>
+    <path d="${B.fend}" fill="${c1}" stroke="${light ? "#9aa5b3" : "rgba(0,0,0,.25)"}" stroke-width=".8"/>
+    <path d="${B.seat}" stroke="#1d2126" stroke-width="2.6"/>
+    ${B.lamp ? `<circle cx="41" cy="18" r="2.2" fill="#ffe680"/>` : ""}
+    <path d="M${hx} ${hy + 4} L${hx + 7} ${hy + 6}" stroke="${rider}" stroke-width="3.2"/>
+    <circle cx="${hx}" cy="${hy}" r="5.2" fill="${rider}" stroke="#fff" stroke-width="1.4"/>
+    <path d="M${hx + 1.2} ${hy - 1.6} h3.6 a1.2 1.2 0 0 1 0 2.8 h-3.6 z" fill="#1d2633"/>
+  </svg>`;
+}
+// Karten-Markierung: Bike mit Namen (ohne Bike: farbiger Kreis mit Kürzel)
+function riderHtml(n, k, color, cls, brg, lbl) {
+  n = lbl ? `${n} ${lbl}` : n;
+  const flip = brg != null && brg > 180 && brg < 360;
+  if (!k) return `<div class="t7g-mk ${cls || ""}" style="background:${color}">${esc(initials(n.split(" ")[0]))}<em>${esc(n)}</em></div>`;
+  return `<div class="t7g-bk ${cls || ""}">${bikeSvg(k, color, flip)}<em>${esc(n)}</em></div>`;
+}
+const avatar = (n, k, color) => k ? `<i class="bk">${bikeSvg(k, color)}</i>` : `<i style="background:${color}">${esc(initials(n))}</i>`;
+function bikePickHtml() {
+  const k = ME.bike || "", { b, t } = bikeOf(k);
+  return `<div class="g-bkprev">${bikeSvg(k || "sonst.enduro", colorOf(ME.uid))}<span>${b ? esc(b[1]) + " · " + esc(TYPES.find((x) => x[0] === t)[1]) : "Noch kein Bike gewählt"}</span></div>
+    <div class="g-chips">${BRANDS.map((x) => `<button class="${b && b[0] === x[0] ? "on" : ""}" data-ga="bikeB" data-v="${x[0]}"><s style="background:${x[2]};box-shadow:inset 0 0 0 3px ${x[3]}"></s>${esc(x[1])}</button>`).join("")}</div>
+    <div class="g-chips ty">${TYPES.map((x) => `<button class="${k && t === x[0] ? "on" : ""}" data-ga="bikeT" data-v="${x[0]}">${esc(x[1])}</button>`).join("")}</div>`;
+}
 const initials = (n) => (String(n || "?").trim().split(/\s+/).map((w) => w[0]).join("").slice(0, 2) || "?").toUpperCase();
 
 // ---------------------------------------------------------------- Verschlüsselung (Schlüssel steckt nur im Einladungslink)
@@ -152,21 +203,25 @@ function onPos(o, retained) {
   if (!m) {
     m = { uid: o.u, t: 0, out: false, stopT: 0, stopAl: false, staleAl: false, active: false };
     S.members.set(o.u, m);
-    if (!retained) { if (!S.demo) note("info", `${o.n} fährt jetzt mit`, ""); if (isMark(o.n)) jokeLater("join", S.demo ? 30000 : 3500, o.n); }
+    m.isNew = !retained;
   }
   if (o.t <= m.t) return;   // schon über den anderen Server bekommen
-  Object.assign(m, { n: String(o.n || "?").slice(0, 24), la: o.la, lo: o.lo, s: o.s ?? 0, b: o.b, a: o.a, t: o.t, rx: retained ? Math.min(now, o.t) : now });
-  if (S.view === "panel") renderPanel();
+  Object.assign(m, { n: String(o.n || "?").slice(0, 24), k: /^[a-z]{2,8}\.[a-z]{2,8}$/.test(o.k || "") ? o.k : "", wb: +o.wb || 0, wt: +o.wt || 0, la: o.la, lo: o.lo, s: o.s ?? 0, b: o.b, a: o.a, t: o.t, rx: retained ? Math.min(now, o.t) : now });
+  if (m.isNew) {
+    m.isNew = false; if (!S.demo) note("info", `${o.n} fährt jetzt mit`, ""); if (isMark(o.n)) jokeLater("join", S.demo ? 30000 : 3500, o.n);
+  }
+  if (S.view === "panel") updateLive();
 }
 function onEvent(o) {
   const id = o.u + ":" + o.id; if (S.seen.has(id)) return; S.seen.add(id);
   if (o.u === ME.uid || Date.now() - o.t > 5 * 60e3) return;
   if (o.k === "bye") { const m = S.members.get(o.u); S.members.delete(o.u); note("info", `${o.n} hat die Gruppe verlassen`, ""); render(); return; }
+  if (o.k === "whl") { alarm("msg", `🏆 ${o.n}: Wheelie ${de(o.d, 1)} s`, "neue Bestzeit in der Gruppe-Wertung", `${o.n} hat einen Wheelie von ${de(o.d, 1)} Sekunden.`); if (S.view === "panel") renderPanel(); return; }
   if (o.k === "lag") {   // der Zurückgefallene meldet sich selbst bei allen
     const m = S.members.get(o.u), now = Date.now();
     if (m && m.out && now - (m.lastT || 0) < 90000) return;   // haben wir selbst schon gemeldet
     if (m) { m.out = true; m.lastD = o.d; m.lastT = now; m.where = "hinten"; m.gapD = o.d; }
-    alarm("alarm", `${o.n} meldet: fällt zurück`, `${fmtDist(o.d || 0)} hinter der Gruppe` + (o.la != null && S.my ? ` · ${distTo(o.la, o.lo)}` : ""), `${o.n} fällt zurück. ${sayDist(o.d || 0)}.`);
+    alarm("alarm", `${o.n} hängt ${o.s ? fmtGapT(o.s) : fmtDist(o.d || 0)} hinterher`, `${fmtDist(o.d || 0)} hinter der Gruppe` + (o.la != null && S.my ? ` · ${distTo(o.la, o.lo)}` : ""), `${o.n} fällt zurück. ${o.s ? sayGapT(o.s) : sayDist(o.d || 0)}.`);
     if (isMark(o.n)) jokeLater("behind", 7000, o.n);
     return;
   }
@@ -197,7 +252,7 @@ function publishPos(force) {
   const now = Date.now(), moving = S.my.s > 5;
   if (!force && now - S.lastPub < (moving ? 4000 : 15000)) return;
   S.lastPub = now;
-  pubRaw("p/" + ME.uid, { u: ME.uid, n: ME.name || "Fahrer", la: +S.my.la.toFixed(6), lo: +S.my.lo.toFixed(6), s: Math.round(S.my.s), b: S.my.b != null ? Math.round(S.my.b) : null, a: S.my.a != null ? Math.round(S.my.a) : null, t: now }, true);
+  pubRaw("p/" + ME.uid, { u: ME.uid, n: ME.name || "Fahrer", k: ME.bike || "", wb: GRP && WH.gid === GRP.id ? Math.round(WH.best * 10) / 10 : 0, wt: GRP && WH.gid === GRP.id ? Math.round(WH.total) : 0, la: +S.my.la.toFixed(6), lo: +S.my.lo.toFixed(6), s: Math.round(S.my.s), b: S.my.b != null ? Math.round(S.my.b) : null, a: S.my.a != null ? Math.round(S.my.a) : null, t: now }, true);
 }
 function soloGps() {
   if (!navigator.geolocation) { note("warn", "Kein GPS in diesem Browser", ""); return; }
@@ -224,6 +279,89 @@ function hookApp() {
 }
 
 // ---------------------------------------------------------------- Auswertung: Wer fällt zurück, wer steht, wer ist weg
+// ---------------------------------------------------------------- Wheelie-Messung (Lagesensor des Handys in der Halterung)
+const WH = Object.assign({ best: 0, total: 0, n: 0, gid: "" }, LS.get("t7g_wh", {}));
+const WHS = { on: false, base: null, start: 0, last: 0, peak: 0, asked: false };
+const saveWh = () => LS.set("t7g_wh", WH);
+function whReset() { Object.assign(WH, { best: 0, total: 0, n: 0, gid: GRP ? GRP.id : "" }); saveWh(); }
+const needsWhAsk = () => window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === "function";
+async function whStart(fromTap) {
+  if (WHS.on || !window.DeviceOrientationEvent) return;
+  if (needsWhAsk()) { if (!fromTap) return; try { if (await DeviceOrientationEvent.requestPermission() !== "granted") { note("warn", "Lagesensor nicht erlaubt", "Ohne ihn keine Wheelie-Messung"); return; } } catch { return; } }
+  WHS.on = true; window.addEventListener("deviceorientation", onOri);
+  if (fromTap) note("ok", "Wheelie-Messung läuft", "Handy fest in der Halterung – gemessen wird ab 10 km/h");
+  if (S.view === "panel") renderPanel();
+}
+function onOri(e) {
+  if (e.beta == null) return;
+  const ang = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+  const pitch = Math.abs(ang) === 90 ? (ang === 90 ? -e.gamma : e.gamma) : e.beta;
+  const now = Date.now(), moving = S.my && now - S.my.t < 5000 && S.my.s > 10;
+  if (WHS.base == null) { WHS.base = pitch; return; }
+  const d = pitch - WHS.base;
+  if (WHS.start) {
+    if (Math.abs(d) > 12 && moving) { WHS.last = now; WHS.peak = Math.max(WHS.peak, Math.abs(d)); return; }
+    if (now - WHS.last > 250) {   // Vorderrad wieder unten
+      const dur = (WHS.last - WHS.start) / 1000; WHS.start = 0;
+      if (dur >= 1 && dur < 120) whDone(dur);
+    }
+    return;
+  }
+  if (Math.abs(d) > 18 && moving) { WHS.start = WHS.last = now; WHS.peak = Math.abs(d); return; }
+  WHS.base += (pitch - WHS.base) * (moving ? 0.01 : 0.05);   // Grundlage langsam nachführen (Halterung, Hang)
+}
+function whDone(dur) {
+  if (GRP && WH.gid !== GRP.id) whReset();
+  WH.n++; WH.total += dur; const rec = dur > WH.best; if (rec) WH.best = dur; saveWh();
+  S.lastPub = 0; publishPos(true);
+  const t = de(dur, 1) + " s";
+  if (rec && dur >= 2) {
+    const o = { u: ME.uid, n: ME.name || "Fahrer", k: "whl", d: Math.round(dur * 10) / 10, id: rnd(6), t: Date.now() }; S.seen.add(o.u + ":" + o.id); pubRaw("e", o, false);
+    note("ok", `🏆 Wheelie ${t} – deine Bestzeit!`, "an die Gruppe gemeldet", `Wheelie ${de(dur, 1)} Sekunden. Bestzeit!`);
+  } else note("info", `Wheelie ${t}`, `Bestzeit ${de(WH.best, 1)} s · gesamt ${de(WH.total, 0)} s`);
+}
+function rankHtml() {
+  const rows = [{ n: (ME.name || "Du") + " (du)", b: WH.gid === (GRP && GRP.id) ? WH.best : 0, t: WH.gid === (GRP && GRP.id) ? WH.total : 0, me: true }];
+  for (const m of S.members.values()) rows.push({ n: m.n, b: m.wb || 0, t: m.wt || 0 });
+  rows.sort((a, b) => b.b - a.b || b.t - a.t);
+  const medal = ["🥇", "🥈", "🥉"];
+  return `<div class="g-sec">🏆 Wheelie-Ranking</div><div class="g-rank">${rows.map((r, i) => `<div class="${r.me ? "me" : ""}"><span>${r.b ? medal[i] || i + 1 + "." : "–"}</span><b>${esc(r.n)}</b><em>${r.b ? de(r.b, 1) + " s" : "–"}</em><small>${r.t ? "gesamt " + de(r.t, 0) + " s" : ""}</small></div>`).join("")}</div>
+    ${WHS.on ? `<p class="g-small">Messung läuft über den Lagesensor (ab 10 km/h, ab 1 s). Das Handy muss fest in der Halterung sitzen.</p>` : `<button class="g-big" data-ga="whOn">🏍 Wheelie-Messung starten</button>`}`;
+}
+
+// ---------------------------------------------------------------- Zeitabstand: wie lange hängt jemand hinten / ist er voraus
+function routeAlong(la, lo) {   // Strecke entlang der geteilten Route bis zum nächsten Punkt (null, wenn weit weg)
+  const R = S.route; if (!R || !R.pts || R.pts.length < 2) return null;
+  const P = R.pts;
+  if (!R._cum) { R._cum = [0]; for (let i = 1; i < P.length; i++) R._cum[i] = R._cum[i - 1] + distM(P[i - 1][0], P[i - 1][1], P[i][0], P[i][1]); }
+  const k = Math.cos(la * RAD) * 111320, ky = 110540, px = lo * k, py = la * ky; let best = Infinity, along = 0;
+  for (let i = 0; i < P.length - 1; i++) {
+    const ax = P[i][1] * k, ay = P[i][0] * ky, dx = P[i + 1][1] * k - ax, dy = P[i + 1][0] * ky - ay, l2 = dx * dx + dy * dy;
+    let t = l2 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0; t = Math.max(0, Math.min(1, t));
+    const d = Math.hypot(ax + t * dx - px, ay + t * dy - py); if (d < best) { best = d; along = R._cum[i] + t * (R._cum[i + 1] - R._cum[i]); }
+  }
+  return best < 300 ? along : null;
+}
+const fmtGapT = (s) => { s = Math.round(Math.abs(s)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} min`; };
+const sayGapT = (s) => { s = Math.round(Math.abs(s)); return s < 60 ? `${s} Sekunden` : s < 120 ? "eine Minute" : `${Math.round(s / 60)} Minuten`; };
+const gapSpeed = (...v) => { const mv = v.filter((x) => x > 10); return Math.max(25, mv.length ? mv.reduce((a, b) => a + b, 0) / mv.length : 40) / 3.6; };   // m/s, mind. 25 km/h
+function timeGaps(dir) {   // für jeden Mitfahrer: Abstand zu mir in Metern (+ = voraus) und Sekunden
+  const my = S.my; if (!my) return;
+  const aMe = routeAlong(my.la, my.lo), k = Math.cos(my.la * RAD) * 111320, ky = 110540;
+  const hd = my.s > 8 && my.b != null ? { x: Math.sin(my.b * RAD), y: Math.cos(my.b * RAD) } : dir;
+  for (const m of S.members.values()) {
+    m.gd = null; m.gt = null; if (m.la == null) continue;
+    const aM = aMe != null ? routeAlong(m.la, m.lo) : null;
+    let d = null;
+    if (aM != null) d = aM - aMe;
+    else if (hd) d = (m.lo - my.lo) * k * hd.x + (m.la - my.la) * ky * hd.y;
+    if (d == null || Math.abs(d) < 40) { m.gd = d; m.gt = d == null ? null : 0; continue; }
+    m.gd = d; m.gt = d / gapSpeed(my.s, m.s);
+  }
+}
+const gapTxt = (m) => m.gt == null ? "" : Math.abs(m.gt) < 3 ? "gleichauf" : `${fmtGapT(m.gt)} ${m.gt < 0 ? "hinter dir" : "vor dir"}`;
+const gapShort = (m) => m.gt == null || Math.abs(m.gt) < 3 ? "" : `${m.gt < 0 ? "−" : "+"}${fmtGapT(m.gt).replace(" min", "").replace(" s", "s")}`;
+
 function analyze() {
   if (!GRP) return;
   const now = Date.now(), gap = CFG.gap, act = [];
@@ -244,6 +382,7 @@ function analyze() {
   // Fahrtrichtung der Gruppe (Mittel der Kurse aller, die fahren)
   let vx = 0, vy = 0; act.forEach((a) => { if (a.s > 8 && a.b != null) { vx += Math.sin(a.b * RAD); vy += Math.cos(a.b * RAD); } });
   const dir = Math.hypot(vx, vy) > 0.3 ? { x: vx / Math.hypot(vx, vy), y: vy / Math.hypot(vx, vy) } : null;
+  timeGaps(dir);
   const k = Math.cos(act[0].la * RAD) * 111320, ky = 110540;
   const cl = Array.from({ length: c }, (_, ci) => { const idx = lab.map((l, i) => (l === ci ? i : -1)).filter((i) => i >= 0); const cx = idx.reduce((s, i) => s + act[i].lo, 0) / idx.length, cy = idx.reduce((s, i) => s + act[i].la, 0) / idx.length; return { ci, idx, cx, cy, front: dir ? (cx * k * dir.x + cy * ky * dir.y) : 0, me: idx.some((i) => act[i].me) }; });
   cl.sort((a, b) => b.idx.length - a.idx.length || b.front - a.front || (b.me - a.me));
@@ -259,14 +398,15 @@ function analyze() {
       const along = dir ? ((a.lo - main.cx) * k * dir.x + (a.la - main.cy) * ky * dir.y) : 0;
       const where = !dir ? "weg" : along < 0 ? "hinten" : "vorn";
       a.where = where;
+      const ts = dmin / gapSpeed(a.s, ...main.idx.map((j) => act[j].s)); a.outT = ts;
       if (!st.out || dmin - st.lastD > 1000 || now - st.lastT > 5 * 60e3) {
         const first = !st.out; st.out = true; st.lastD = dmin; st.lastT = now;
-        if (a.me && where !== "vorn" && GRP && !GRP.demo) { const o = { u: ME.uid, n: ME.name || "Fahrer", k: "lag", d: Math.round(dmin), id: rnd(6), t: now, la: +S.my.la.toFixed(5), lo: +S.my.lo.toFixed(5) }; S.seen.add(o.u + ":" + o.id); pubRaw("e", o, false); }
-        if (a.me) alarm("alarm", where === "vorn" ? "Du bist vorausgefahren" : "Du fällst zurück", where === "vorn" ? `${fmtDist(dmin)} vor der Gruppe – kurz warten?` : `Die Gruppe ist ${fmtDist(dmin)} entfernt – alle wurden benachrichtigt`, where === "vorn" ? `Du bist ${sayDist(dmin)} vor der Gruppe.` : `Achtung, du fällst zurück. Die Gruppe ist ${sayDist(dmin)} entfernt. Die anderen wissen Bescheid.`);
+        if (a.me && where !== "vorn" && GRP && !GRP.demo) { const o = { u: ME.uid, n: ME.name || "Fahrer", k: "lag", d: Math.round(dmin), s: Math.round(ts), id: rnd(6), t: now, la: +S.my.la.toFixed(5), lo: +S.my.lo.toFixed(5) }; S.seen.add(o.u + ":" + o.id); pubRaw("e", o, false); }
+        if (a.me) alarm("alarm", where === "vorn" ? `Du bist ${fmtGapT(ts)} voraus` : `Du hängst ${fmtGapT(ts)} hinterher`, where === "vorn" ? `${fmtDist(dmin)} vor der Gruppe – kurz warten?` : `Die Gruppe ist ${fmtDist(dmin)} vor dir – alle wurden benachrichtigt`, where === "vorn" ? `Du bist ${sayGapT(ts)} vor der Gruppe.` : `Achtung, du hängst ${sayGapT(ts)} hinter der Gruppe. Die anderen wissen Bescheid.`);
         else {
           const t = where === "hinten" ? `${a.n} fällt zurück` : where === "vorn" ? `${a.n} ist vorausgefahren` : `${a.n} ist abgehängt`;
-          const s = where === "hinten" ? `${fmtDist(dmin)} hinter der Gruppe` : where === "vorn" ? `${fmtDist(dmin)} vor der Gruppe` : `${fmtDist(dmin)} von der Gruppe entfernt`;
-          alarm("alarm", t, s + (S.my ? ` · ${distTo(a.la, a.lo)}` : ""), `${t}. ${sayDist(dmin)}.`);
+          const s = where === "hinten" ? `${fmtGapT(ts)} bzw. ${fmtDist(dmin)} hinter der Gruppe` : where === "vorn" ? `${fmtGapT(ts)} bzw. ${fmtDist(dmin)} vor der Gruppe` : `${fmtDist(dmin)} von der Gruppe entfernt`;
+          alarm("alarm", t, s, `${t}. ${where === "weg" ? sayDist(dmin) : sayGapT(ts) + (where === "hinten" ? " hinter der Gruppe" : " voraus")}.`);
           if (first && where === "hinten" && isMark(a.n)) jokeLater("behind", 7000, a.n);
         }
       }
@@ -302,7 +442,7 @@ function alarm(lvl, title, sub, say, extra) {
   if (lvl === "alarm") try { navigator.vibrate && navigator.vibrate([300, 120, 300, 120, 300]); } catch {}
   if (say) speak(say);
   if (!banCur) nextBan();
-  if (S.view === "panel") renderPanel();
+  if (S.view === "panel") updateLive();
 }
 function nextBan() {
   clearTimeout(banH);
@@ -341,7 +481,7 @@ async function wake(on) {
 }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && GRP) { wake(true); publishPos(true); } });
 
-// ---------------------------------------------------------------- Der Mark-Spaß (abschaltbar, standardmäßig an)
+// ---------------------------------------------------------------- Der Marc-Spaß (abschaltbar, standardmäßig an)
 const JOKES = {
   turn: [
     "Alle biegen jetzt ab – außer {M}. {M} biegt bitte erst 1 km später ab.",
@@ -371,8 +511,8 @@ const JOKES = {
     "{M} fährt mit. Begleitfahrzeug wird angefordert.",
   ],
 };
-const isMark = (n) => !!CFG.markName && new RegExp("(^|\\s)" + CFG.markName.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(\\s|$)", "i").test(String(n || ""));
-const markName = () => { if (S.demo) return CFG.markName || "Mark"; for (const m of S.members.values()) if (isMark(m.n)) return m.n; if (isMark(ME.name)) return ME.name; return null; };
+const isMark = (n) => !!CFG.markName && new RegExp("(^|\\s)" + CFG.markName.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[ck]$/i, "[ck]") + "(\\s|$)", "i").test(String(n || ""));   // Marc oder Mark
+const markName = () => { if (S.demo) return CFG.markName || "Marc"; for (const m of S.members.values()) if (isMark(m.n)) return m.n; if (isMark(ME.name)) return ME.name; return null; };
 function joke(kind, who) {
   if (!CFG.mark || !GRP) return false;
   const M = who || markName(); if (!M) return false;
@@ -407,7 +547,7 @@ async function startGroup(g) {
   stopDemo(); unlockAudio();
   GRP = Object.assign(g, { t0: Date.now() }); LS.set("t7g_grp", GRP);
   S.members.clear(); S.meet = null; S.meetMine = null; S.route = null; S.me = { out: false }; S.log = []; S.joke = { last: 0, turn: 0, next: 0 };
-  await loadKey(); connect(); wake(true); publishPos(true);
+  await loadKey(); connect(); wake(true); publishPos(true); if (WH.gid !== GRP.id) whReset(); whStart(true);
   render();
 }
 function createGroup(title) {
@@ -444,7 +584,7 @@ function startDemo() {
   unlockAudio();
   const p = LS.get("t7x_pos", null) || [47.5, 11.1];
   GRP = { id: "demo", demo: true, title: "Demo-Ausfahrt", t0: Date.now() }; S.members.clear(); S.meet = null; S.log = []; S.me = { out: false }; S.joke = { last: 0, turn: 0, next: 0 };
-  const riders = [{ u: "dm1", n: "Jens", off: 260 }, { u: "dm2", n: CFG.markName || "Mark", off: -160 }, { u: "dm3", n: "Steffi", off: 130 }];
+  const riders = [{ u: "dm1", n: "Jens", off: 260, k: "ktm.enduro", wb: 4.2, wt: 19 }, { u: "dm2", n: CFG.markName || "Marc", off: -160, k: "harley.cruiser", wb: 0.4, wt: 0 }, { u: "dm3", n: "Steffi", off: 130, k: "husq.sumo", wb: 6.8, wt: 31 }];
   const D = { t: 0, me: { la: p[0], lo: p[1], b: 45, along: 0 }, riders: riders.map((r) => Object.assign(r, { along: r.off })) };
   S.demo = D;
   const step = () => {
@@ -461,12 +601,13 @@ function startDemo() {
       if (r.u === "dm2") rv = tm > 10 && tm < 60 ? 4 : tm >= 75 && tm < 120 ? 40 : v;   // Mark fällt zurück und holt wieder auf
       if (r.u === "dm3" && tm > 130 && tm < 300) rv = 0;   // Steffi bleibt stehen
       r.along += rv; const q = pos(r.along);
-      onPos({ u: r.u, n: r.n, la: q.la, lo: q.lo, s: Math.round(rv * 3.6), b: q.b, t: Date.now() }, false);
+      onPos({ u: r.u, n: r.n, k: r.k, wb: r.wb, wt: r.wt, la: q.la, lo: q.lo, s: Math.round(rv * 3.6), b: q.b, t: Date.now() }, false);
     });
     if (tm === 6) joke("any");
     if (tm === 22) onEvent({ u: "dm3", n: "Steffi", k: "fuel", id: "x" + tm, la: pos(D.riders[2].along).la, lo: pos(D.riders[2].along).lo, t: Date.now() });
     if (tm === 34) { S.joke.last = 0; joke("turn"); }
-    if (S.view === "panel") renderPanel();
+    if (tm === 50) { D.riders[0].wb = 7.3; D.riders[0].wt += 7; onEvent({ u: "dm1", n: "Jens", k: "whl", d: 7.3, id: "w" + tm, t: Date.now() }); }
+    if (S.view === "panel") updateLive();
   };
   D.h = setInterval(step, 1000); step();
   render();
@@ -498,12 +639,78 @@ function renderPanel() {
   root.innerHTML = `<div class="g-head"><button class="g-x" data-ga="close">✕</button><div class="g-ttl">${GRP ? "👥 " + esc(GRP.title || "Gruppenfahrt") : "👥 Gruppenfahrt"}</div>${GRP ? `<span class="g-net ${online() ? "ok" : ""}">${GRP.demo ? "Demo" : online() ? "verbunden" : "verbinde …"}</span>` : ""}</div>
     <div class="g-body">${S.view === "join" ? joinHtml() : GRP ? groupHtml() : startHtml()}</div>${S.sheet ? sheetHtml() : ""}`;
   const nb = root.querySelector(".g-body"); if (nb) nb.scrollTop = y;
-  drawRadar();
+  drawRadar(); attachMap();
 }
-function updateLive() { const l = root.querySelector(".g-list"); if (l) l.innerHTML = listHtml(); drawRadar(); }
+function updateLive() {
+  if (!root || S.view !== "panel") return;
+  if (S.sheet) return;
+  const l = root.querySelector(".g-list"); if (l) l.innerHTML = listHtml();
+  const t = root.querySelector(".g-top"); if (t && GRP) { const h = topHtml(); if (t._h !== h) { t.innerHTML = h; t._h = h; } }
+  const nt = root.querySelector(".g-net"); if (nt && GRP) { nt.className = "g-net" + (online() ? " ok" : ""); nt.textContent = GRP.demo ? "Demo" : online() ? "verbunden" : "verbinde …"; }
+  drawRadar(); updateMap();
+}
+
+// ---------------------------------------------------------------- Satellitenkarte mit allen Fahrern (Leaflet, bei Bedarf nachgeladen)
+const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+let leafP = null;
+function ensureLeaflet() {
+  if (window.L && window.L.map) return Promise.resolve(true);
+  if (leafP) return leafP;
+  leafP = new Promise((res) => {
+    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "lib/leaflet/leaflet.css"; document.head.appendChild(css);
+    const sc = document.createElement("script"); sc.src = "lib/leaflet/leaflet.js"; sc.onload = () => res(!!window.L); sc.onerror = () => res(false); document.head.appendChild(sc);
+  });
+  return leafP;
+}
+const GM = { map: null, el: null, layers: null, cur: "", mks: new Map(), me: null, meet: null, fitted: false };
+async function attachMap() {
+  const slot = $("t7gMapSlot"); if (!slot) return;
+  if (!(await ensureLeaflet())) { S.noMap = true; renderPanel(); return; }
+  if (!$("t7gMapSlot")) return;
+  const L = window.L;
+  if (!GM.map) {
+    GM.el = document.createElement("div"); GM.el.className = "g-map";
+    $("t7gMapSlot").appendChild(GM.el);
+    GM.map = L.map(GM.el, { zoomControl: true, attributionControl: true }).setView(S.my ? [S.my.la, S.my.lo] : (LS.get("t7x_pos", null) || [48.14, 11.58]), 14);
+    const o = { maxZoom: 19, maxNativeZoom: 18 };
+    GM.layers = {
+      sat: L.layerGroup([L.tileLayer(ESRI + "World_Imagery/MapServer/tile/{z}/{y}/{x}", Object.assign({ attribution: "Bilder © Esri, Maxar" }, o)), L.tileLayer(ESRI + "Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}", Object.assign({ opacity: .8 }, o)), L.tileLayer(ESRI + "Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", o)]),
+      map: L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }),
+    };
+    GM.map.on("dragstart zoomstart", (e) => { if (e.originalEvent || e.type === "dragstart") GM.fitted = true; });
+  } else $("t7gMapSlot").appendChild(GM.el);
+  const want = CFG.gview === "map" ? "map" : "sat";
+  if (GM.cur !== want) { if (GM.cur) GM.map.removeLayer(GM.layers[GM.cur]); GM.layers[want].addTo(GM.map); GM.cur = want; }
+  GM.map.invalidateSize();
+  updateMap();
+}
+function mkIcon(n, color, cls, k, brg, lbl) { return window.L.divIcon({ className: "", iconSize: k ? [56, 40] : [34, 34], iconAnchor: k ? [28, 30] : [17, 17], html: riderHtml(n, k, color, cls, brg, lbl) }); }
+function updateMap() {
+  if (!GM.map || !GM.el || !GM.el.isConnected) return;
+  const L = window.L, now = Date.now(), seen = new Set(), pts = [];
+  for (const m of S.members.values()) {
+    if (m.la == null || now - m.rx > 30 * 60e3) continue; seen.add(m.uid); pts.push([m.la, m.lo]);
+    const cls = (m.out ? "out" : "") + (now - m.rx > 60000 ? " old" : ""), fl = m.b != null && m.b > 180, key = m.n + cls + m.k + fl + gapShort(m);
+    let mk = GM.mks.get(m.uid);
+    if (!mk) { mk = L.marker([m.la, m.lo], { icon: mkIcon(m.n, colorOf(m.uid), cls, m.k, m.b, gapShort(m)) }).addTo(GM.map); mk.on("click", () => whoSheet(m.uid)); mk._k = key; GM.mks.set(m.uid, mk); }
+    else { mk.setLatLng([m.la, m.lo]); if (mk._k !== key) { mk.setIcon(mkIcon(m.n, colorOf(m.uid), cls, m.k, m.b, gapShort(m))); mk._k = key; } }
+  }
+  for (const [u, mk] of GM.mks) if (!seen.has(u)) { mk.remove(); GM.mks.delete(u); }
+  if (S.my) { pts.push([S.my.la, S.my.lo]); const mkey = (ME.bike || "") + (S.my.b > 180) + ME.name; if (!GM.me) { GM.me = L.marker([S.my.la, S.my.lo], { icon: mkIcon(ME.name || "Du", colorOf(ME.uid), "me", ME.bike, S.my.b), zIndexOffset: 1000 }).addTo(GM.map); GM.me._k = mkey; } else { GM.me.setLatLng([S.my.la, S.my.lo]); if (GM.me._k !== mkey) { GM.me.setIcon(mkIcon(ME.name || "Du", colorOf(ME.uid), "me", ME.bike, S.my.b)); GM.me._k = mkey; } } }
+  if (S.meet) { if (!GM.meet) GM.meet = L.marker([S.meet.la, S.meet.lo], { icon: L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [6, 28], html: '<div style="font-size:28px">🏁</div>' }) }).addTo(GM.map); else GM.meet.setLatLng([S.meet.la, S.meet.lo]); }
+  else if (GM.meet) { GM.meet.remove(); GM.meet = null; }
+  if (!GM.fitted && pts.length) fitAll(pts);
+}
+function fitAll(pts) {
+  if (!GM.map) return;
+  pts = pts || [...GM.mks.values()].map((m) => m.getLatLng()).concat(GM.me ? [GM.me.getLatLng()] : []);
+  if (!pts.length) return;
+  if (pts.length === 1) GM.map.setView(pts[0], 16); else GM.map.fitBounds(window.L.latLngBounds(pts), { padding: [36, 36], maxZoom: 17 });
+}
 function startHtml() {
   return `<p class="g-p">Alle sehen sich gegenseitig, und wenn jemand mehr als <b>${fmtDist(CFG.gap)}</b> zurückfällt, gibt es eine Warnung. Mitmachen geht über einen Link – einfach in die WhatsApp-Gruppe schicken.</p>
     <label class="g-lbl">Dein Name</label><input id="t7gName" class="g-in" maxlength="24" placeholder="z. B. Arno" value="${esc(ME.name)}" autocomplete="off">
+    <label class="g-lbl">Dein Bike</label>${bikePickHtml()}
     <label class="g-lbl">Name der Ausfahrt</label><input id="t7gTitle" class="g-in" maxlength="40" placeholder="${esc(defaultTitle())}" autocomplete="off">
     <button class="g-big acc" data-ga="create">＋ Neue Gruppenfahrt starten</button>
     <label class="g-lbl">Schon einen Link bekommen?</label><input id="t7gLink" class="g-in" placeholder="Link oder Code hier einfügen" autocomplete="off">
@@ -515,43 +722,53 @@ function joinHtml() {
   const g = S.pending || {};
   return `<p class="g-p">Du wurdest zur Gruppenfahrt <b>${esc(g.title || "ohne Namen")}</b> eingeladen.</p>
     <label class="g-lbl">Dein Name (so sehen dich die anderen)</label><input id="t7gName" class="g-in" maxlength="24" placeholder="z. B. Mark" value="${esc(ME.name)}" autocomplete="off">
+    <label class="g-lbl">Dein Bike (so siehst du auf der Karte aus)</label>${bikePickHtml()}
     <button class="g-big acc" data-ga="joinGo">🏍 Mitfahren</button>
     <button class="g-big ghost" data-ga="close">Nicht jetzt</button>
     <p class="g-small">Dein Standort geht verschlüsselt nur an diese Gruppe, solange du mitfährst. Verlassen jederzeit über „Gruppe verlassen“.</p>`;
 }
 function groupHtml() {
+  return `<div class="g-top">${topHtml()}</div>
+    ${groupRest()}`;
+}
+function topHtml() {
   const n = (S.act || []).length, total = S.members.size + 1;
   const stat = !online() ? `<div class="g-stat off">Keine Verbindung – Standorte werden gesendet, sobald wieder Netz da ist</div>`
     : total < 2 ? `<div class="g-stat">Noch allein – lade die anderen ein ↓</div>`
     : S.groupOk ? `<div class="g-stat ok">✓ Alle zusammen · ${n} von ${total} aktiv</div>` : `<div class="g-stat bad">⚠ ${S.outCount} nicht bei der Gruppe</div>`;
   const meet = S.meet ? `<div class="g-meet">🏁 Treffpunkt (${esc(S.meet.n)}): <b>${esc(distTo(S.meet.la, S.meet.lo) || "–")}</b><button data-ga="maps" data-la="${S.meet.la}" data-lo="${S.meet.lo}">Route</button></div>` : "";
-  return `${stat}${meet}
-    <div class="g-radarw"><canvas id="t7gRadar"></canvas></div>
+  return stat + meet;
+}
+function groupRest() {
+  return `${CFG.gview === "radar" || S.noMap ? `<div class="g-radarw"><canvas id="t7gRadar"></canvas></div>` : `<div class="g-mapw" id="t7gMapSlot"></div>`}
+    <div class="g-seg g-views">${[["sat", "🛰 Satellit"], ["map", "🗺 Karte"], ["radar", "◎ Radar"]].map(([v, t]) => `<button class="${CFG.gview === v ? "on" : ""}" data-ga="gview" data-v="${v}">${t}</button>`).join("")}${CFG.gview !== "radar" && !S.noMap ? `<button data-ga="gfit">Alle zeigen</button>` : ""}</div>
     <div class="g-list">${listHtml()}</div>
     <div class="g-sec">Schnellnachricht an alle</div>
     <div class="g-quick">${QUICK.map((q) => `<button class="${q.k === "help" ? "sos" : ""}" data-ga="${q.k === "help" ? "helpAsk" : "quick"}" data-k="${q.k}"><span>${q.i}</span>${esc(q.t)}</button>`).join("")}</div>
     <div class="g-row2"><button class="g-big" data-ga="meet">🏁 Treffpunkt hier</button>${S.meet ? `<button class="g-big ghost" data-ga="meetClr">Treffpunkt löschen</button>` : ""}</div>
     ${GRP.demo ? `<button class="g-big acc" data-ga="leave">Demo beenden</button>` : `<button class="g-big acc" data-ga="invite">📲 Andere einladen (WhatsApp)</button>`}
+    ${rankHtml()}
     <div class="g-sec">Einstellungen</div>
     <div class="g-set"><span>Warnen ab Abstand</span><div class="g-seg">${[400, 800, 1500, 3000].map((v) => `<button class="${CFG.gap === v ? "on" : ""}" data-ga="gap" data-v="${v}">${fmtDist(v)}</button>`).join("")}</div></div>
     <div class="g-set"><span>Sprachansagen</span>${tog("voice")}</div>
     <div class="g-set"><span>Warntöne</span>${tog("sound")}</div>
-    <div class="g-set"><span>😜 Mark-Spaß<small>Scherz-Hinweise, deutlich als Spaß markiert</small></span>${tog("mark")}</div>
+    <div class="g-set"><span>😜 Marc-Spaß<small>Scherz-Hinweise, deutlich als Spaß markiert</small></span>${tog("mark")}</div>
     ${CFG.mark ? `<div class="g-set"><span>Wer wird geärgert?</span><input id="t7gMark" class="g-in sm" maxlength="24" value="${esc(CFG.markName)}"></div>` : ""}
     <div class="g-set"><span>Dein Name</span><input id="t7gName" class="g-in sm" maxlength="24" value="${esc(ME.name)}"></div>
+    <div class="g-sec">Dein Bike</div>${bikePickHtml()}
     ${S.log.length ? `<div class="g-sec">Letzte Meldungen</div><div class="g-log">${S.log.slice(0, 8).map((l) => `<div class="${l.lvl}"><i>${new Date(l.t).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</i>${esc(l.title)}</div>`).join("")}</div>` : ""}
     ${GRP.demo ? "" : `<button class="g-big ghost danger" data-ga="leaveAsk">Gruppe verlassen</button>`}`;
 }
 const tog = (k) => `<button class="g-tog ${CFG[k] ? "on" : ""}" data-ga="tog" data-k="${k}"><i></i></button>`;
 function listHtml() {
   const now = Date.now(), rows = [];
-  rows.push(`<div class="g-m me"><i style="background:${colorOf(ME.uid)}">${esc(initials(ME.name || "Du"))}</i><div><b>${ME.name ? esc(ME.name) + " (du)" : "Du"}</b><small>${S.my ? `${Math.round(S.my.s)} km/h` : "warte auf GPS …"}${S.me.out ? " · nicht bei der Gruppe" : ""}</small></div></div>`);
+  rows.push(`<div class="g-m me">${avatar(ME.name || "Du", ME.bike, colorOf(ME.uid))}<div><b>${ME.name ? esc(ME.name) + " (du)" : "Du"}</b><small>${S.my ? `${Math.round(S.my.s)} km/h` : "warte auf GPS …"}${S.me.out ? " · nicht bei der Gruppe" : ""}</small></div></div>`);
   const arr = [...S.members.values()].map((m) => ({ m, d: S.my ? distM(S.my.la, S.my.lo, m.la, m.lo) : Infinity })).sort((a, b) => a.d - b.d);
   arr.forEach(({ m, d }) => {
     const age = now - m.rx, stale = age > 60000;
     const b = S.my ? bearing(S.my.la, S.my.lo, m.la, m.lo) - (S.my.s > 8 && S.my.b != null ? S.my.b : 0) : 0;
-    const st = stale ? `<em class="st">kein Signal ${ago(age)}</em>` : m.out ? `<em class="bad">${m.where === "vorn" ? "voraus" : "zurück"} ${fmtDist(m.gapD || 0)}</em>` : m.stopAl ? `<em class="warn">steht</em>` : "";
-    rows.push(`<div class="g-m${stale ? " old" : ""}" data-ga="who" data-u="${m.uid}"><i style="background:${colorOf(m.uid)}">${esc(initials(m.n))}</i><div><b>${esc(m.n)}</b><small>${Math.round(m.s || 0)} km/h · ${ago(age)} ${st}</small></div><span class="g-d">${S.my ? `<s style="transform:rotate(${Math.round(b)}deg)">↑</s>${fmtDist(d)}` : ""}</span></div>`);
+    const st = stale ? `<em class="st">kein Signal ${ago(age)}</em>` : m.out ? `<em class="bad">${m.where === "vorn" ? "vor" : "hinter"} der Gruppe</em>` : m.stopAl ? `<em class="warn">steht</em>` : "";
+    rows.push(`<div class="g-m${stale ? " old" : ""}" data-ga="who" data-u="${m.uid}">${avatar(m.n, m.k, colorOf(m.uid))}<div><b>${esc(m.n)}</b><small>${gapTxt(m) ? `<em class="gap ${m.gt < 0 ? "bh" : "vr"}">${gapTxt(m)}</em> · ` : ""}${Math.round(m.s || 0)} km/h · ${ago(age)} ${st}</small></div><span class="g-d">${S.my ? `<s style="transform:rotate(${Math.round(b)}deg)">↑</s>${fmtDist(d)}` : ""}</span></div>`);
   });
   return rows.join("");
 }
@@ -626,8 +843,12 @@ function onAct(el, e) {
     case "maps": openMaps(el.dataset.la, el.dataset.lo); if (el.closest("#t7gBan")) nextBan(); break;
     case "banOk": nextBan(); break;
     case "gap": CFG.gap = +el.dataset.v; saveCfg(); S.me.out = false; S.members.forEach((m) => (m.out = false)); renderPanel(); break;
-    case "tog": CFG[el.dataset.k] = !CFG[el.dataset.k]; saveCfg(); unlockAudio(); renderPanel(); if (el.dataset.k === "mark" && CFG.mark) { S.joke.last = 0; joke("any", markName() || CFG.markName || "Mark"); } break;
+    case "tog": CFG[el.dataset.k] = !CFG[el.dataset.k]; saveCfg(); unlockAudio(); renderPanel(); if (el.dataset.k === "mark" && CFG.mark) { S.joke.last = 0; joke("any", markName() || CFG.markName || "Marc"); } break;
     case "who": whoSheet(el.dataset.u); break;
+    case "whOn": whStart(true); break;
+    case "bikeB": case "bikeT": { const cur = bikeOf(ME.bike); const br = a === "bikeB" ? el.dataset.v : (cur.b ? cur.b[0] : "sonst"), ty = a === "bikeT" ? el.dataset.v : cur.t; ME.bike = br + "." + ty; LS.set("t7g_me", ME); S.lastPub = 0; publishPos(true); renderPanel(); break; }
+    case "gview": CFG.gview = el.dataset.v; saveCfg(); GM.fitted = false; renderPanel(); break;
+    case "gfit": GM.fitted = false; fitAll(); GM.fitted = true; break;
     case "leaveAsk": sheet("Gruppe verlassen?", `<p class="g-p">Dein Standort wird nicht mehr geteilt. Mit dem Link kannst du jederzeit wieder beitreten.</p>`, [{ label: "Ja, verlassen", cls: "danger", fn: () => { leaveGroup(); } }, { label: "Abbrechen", cls: "ghost", fn: () => {} }]); break;
     case "leave": leaveGroup(); break;
     case "sheetIt": { const it = S.sheet && S.sheet.items[+el.dataset.i]; S.sheet = null; renderPanel(); if (it && it.fn) it.fn(); break; }
@@ -650,7 +871,7 @@ function render() {
   let bd = $("t7gBadge");
   if (show && !bd) { bd = document.createElement("button"); bd.id = "t7gBadge"; bd.addEventListener("click", () => openPanel()); document.body.appendChild(bd); }
   if (bd) { bd.hidden = !show; bd.textContent = badgeTxt(); bd.className = cls; }
-  if (S.view === "panel") renderPanel();
+  if (S.view === "panel") { if (!!GRP !== !!root.querySelector(".g-top")) renderPanel(); else updateLive(); }
 }
 function addButtons() {
   const gps = $("stGps");
@@ -683,12 +904,12 @@ function init() {
   [100, 900, 2500].forEach((t) => setTimeout(addButtons, t));
   setInterval(() => { analyze(); jokeTimer(); render(); }, 2000);
   setInterval(() => publishPos(), 1000);
-  if (GRP && !GRP.demo) { loadKey().then(connect); wake(true); }
+  if (GRP && !GRP.demo) { loadKey().then(connect); wake(true); whStart(false); }
   else if (GRP && GRP.demo) { GRP = null; LS.set("t7g_grp", null); }
   checkHash();
   if (Q.get("gdemo") === "1") { startDemo(); openPanel(); }
   ["touchend", "click"].forEach((ev) => document.addEventListener(ev, unlockAudio, { once: true, capture: true }));
 }
-window.T7G = { shareRoute, inGroup: () => !!GRP, online, invite: () => { openPanel(); if (GRP && !GRP.demo) inviteSheet(); }, colorOf, initials, open: openPanel, close: closePanel, demo: startDemo, state: () => ({ GRP, ME, CFG, S }), parseInvite, inviteLink, joke, analyze };
+window.T7G = { gapShort, gapTxt, riderHtml, bikeSvg, myBike: () => ME.bike || "", shareRoute, inGroup: () => !!GRP, online, invite: () => { openPanel(); if (GRP && !GRP.demo) inviteSheet(); }, colorOf, initials, open: openPanel, close: closePanel, demo: startDemo, state: () => ({ GRP, ME, CFG, S }), parseInvite, inviteLink, joke, analyze };
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 })();
