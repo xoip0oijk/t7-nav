@@ -21,6 +21,7 @@ const hms = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 36
 const hhmm = (d) => d ? d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) : "--:--";
 const lapTxt = (ms) => { const s = ms / 1000; return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")},${Math.floor(s * 10 % 10)}`; };
 const WIND = ["N", "NO", "O", "SO", "S", "SW", "W", "NW"], WINDL = ["Nord", "Nordost", "Ost", "Südost", "Süd", "Südwest", "West", "Nordwest"];
+const APK = !!window.Android && !window.T7WEB;   // in der Android-App (WebView): keine tel:/sms:-Links, kein Datei-Download
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
 // ---------------------------------------------------------------- Einstellungen & Zustand
@@ -80,6 +81,10 @@ function hookApp() {
     if (!X.view) return ct.apply(this, arguments);
     const j = typeof json === "string" ? JSON.parse(json) : json;
     sheet(`${j.file}: ${j.tracks.length} Strecken`, "", j.tracks.map((t) => ({ icon: String(t.i + 1), label: t.name, sub: de(t.km, 1) + " km", fn: () => { window.Android && window.Android.selectTrack(t.i); } })));
+  };
+  const lr = t7.libResult; t7.libResult = function (json) {
+    try { const j = typeof json === "string" ? JSON.parse(json) : json; if (j && j.seq === LIB_SEQ) { if (libWait) libWait(j.items || []); return; } } catch (e) { console.warn("t7x", e); }
+    return lr && lr.apply(this, arguments);
   };
   if (!RT) setRt(LS.get("t7web_route", null));
   return true;
@@ -434,15 +439,18 @@ function markMenu() {
   sheet("Punkt merken", "", Object.keys(MARKS).map((k) => ({ icon: MARKS[k][0], label: MARKS[k][1], fn: () => {
     const n = T.marks.filter((m) => m.k === k).length + 1; T.marks.push({ k, n, lat: +g.lat.toFixed(6), lon: +g.lon.toFixed(6), alt: g.alt != null ? Math.round(g.alt) : null, t: Date.now() }); saveTour(); xtoast(`${MARKS[k][1]} ${n} gemerkt`); } })));
 }
+const LIB_SEQ = -7707; let libWait = null;
 async function gpxMenu() {
   const A = window.Android || {}, items = [];
   if (RT) items.push({ icon: "⇄", label: "Track umkehren", sub: RT.rev ? "wird gerade rückwärts gefahren" : "vom Ziel zum Start fahren", fn: reverseRt }, { icon: "✕", label: "Track entfernen", sub: RT.name, fn: () => { A.clearRoute && A.clearRoute(); setRt(null); LS.set("t7x_rev", ""); } });
   items.push({ icon: "＋", label: "GPX-Datei importieren", sub: "aus Dateien, AirDrop, Downloads …", acc: !RT, fn: () => { A.pickGpx ? A.pickGpx() : xtoast("Import hier nicht verfügbar"); } });
   if (X.demo) items.push({ icon: "◎", label: "Beispiel-Runde laden", sub: "zum Ausprobieren mit der Demo-Fahrt", fn: sampleRoute });
+  // Bibliothek über die Schnittstelle der App (Android: Dateien der App, iPhone/Browser: Browserspeicher)
   let lib = [];
-  try { lib = await new Promise((res, rej) => { const r = indexedDB.open("t7nav"); r.onerror = () => rej(r.error); r.onsuccess = () => { const d = r.result; if (!d.objectStoreNames.contains("lib")) { d.close(); return res([]); } const st = d.transaction("lib", "readonly").objectStore("lib"), k = st.getAllKeys(), v = st.getAll(); v.onsuccess = () => { res(k.result.map((id, i) => ({ id, name: (v.result[i] || {}).name || String(id), date: (v.result[i] || {}).date || 0, src: (v.result[i] || {}).src }))); d.close(); }; v.onerror = () => rej(v.error); }; }); } catch (e) { console.warn("t7x lib", e); }
-  lib.sort((a, b) => b.date - a.date);
-  for (const l of lib.slice(0, 20)) items.push({ icon: l.src === "aufnahme" ? "●" : "⌁", label: l.name, sub: (l.src === "aufnahme" ? "Aufnahme" : "Importiert") + (l.date ? " · " + new Date(l.date).toLocaleDateString("de-DE") : ""), fn: () => { A.libLoad && A.libLoad(l.id); } });
+  if (A.libList) lib = await new Promise((res) => { libWait = res; try { A.libList(LIB_SEQ); } catch (e) { res([]); } setTimeout(() => res([]), 2500); });
+  libWait = null;
+  lib = lib.filter((l) => l && l.path && !l.error).sort((a, b) => (b.date || 0) - (a.date || 0));
+  for (const l of lib.slice(0, 20)) items.push({ icon: l.src === "aufnahme" ? "●" : "⌁", label: l.name || String(l.path), sub: [l.src === "aufnahme" ? "Aufnahme" : "Importiert", l.km ? de(l.km, 1) + " km" : "", l.date ? new Date(l.date).toLocaleDateString("de-DE") : ""].filter(Boolean).join(" · "), fn: () => { A.libLoad && A.libLoad(l.path); } });
   sheet("GPX-Track", `<p>${RT ? `Geladen: <b>${esc(RT.name)}</b> · ${de(RT.L / 1000, 1)} km · ${RT.wpts.length} Wegpunkte` : "Noch kein Track geladen."}${lib.length ? " Darunter deine Bibliothek, neueste zuerst." : ""}</p>`, items);
 }
 function sampleRoute() {
@@ -474,13 +482,14 @@ function posText() {
 }
 function sosMenu() {
   const p = posText();
-  if (!p) { sheet("Standort", "<p>Noch keine Position – GPS braucht freie Sicht zum Himmel. Im Notfall: <b>112</b> wählen, das iPhone übermittelt den Standort beim Notruf in der Regel automatisch.</p>", [{ icon: "☎", label: "112 anrufen", acc: true, fn: () => { location.href = "tel:112"; } }, { icon: "←", label: "Schließen", fn: () => {} }]); return; }
+  if (!p) { sheet("Standort", "<p>Noch keine Position – GPS braucht freie Sicht zum Himmel. Im Notfall: <b>112</b> wählen, das Handy übermittelt den Standort beim Notruf in der Regel automatisch.</p>", (APK ? [] : [{ icon: "☎", label: "112 anrufen", acc: true, fn: () => { location.href = "tel:112"; } }]).concat([{ icon: "←", label: "Schließen", fn: () => {} }])); return; }
   sheet("Mein Standort", `<div class="xnum coords">${p.la}, ${p.lo}</div><p>${p.old ? "<b data-c='warn'>Achtung: letzte bekannte Position, gerade kein GPS.</b> " : ""}Dezimalgrad (Breite, Länge) – so kann sie jeder in eine Karten-App eingeben.</p>`, [
     { icon: "⇪", label: "Teilen (WhatsApp, Nachricht …)", acc: true, fn: async () => { try { if (navigator.share) await navigator.share({ text: p.txt }); else { await navigator.clipboard.writeText(p.txt); xtoast("Kopiert – in eine Nachricht einfügen"); } } catch (e) { if (e && e.name !== "AbortError") xtoast("Teilen nicht möglich"); } } },
-    { icon: "✉", label: "Als SMS schreiben", fn: () => { location.href = "sms:" + (IOS ? "&" : "?") + "body=" + encodeURIComponent(p.txt); } },
     { icon: "⧉", label: "Kopieren", fn: async () => { try { await navigator.clipboard.writeText(p.txt); xtoast("Standort kopiert"); } catch { xtoast("Kopieren nicht möglich"); } } },
+  ].concat(APK ? [] : [
+    { icon: "✉", label: "Als SMS schreiben", fn: () => { location.href = "sms:" + (IOS ? "&" : "?") + "body=" + encodeURIComponent(p.txt); } },
     { icon: "☎", label: "112 anrufen", sub: "Notruf – übermittelt den Standort in der Regel automatisch", fn: () => { location.href = "tel:112"; } },
-  ]);
+  ]));
 }
 function gpxText() {
   const iso = (t) => new Date(t).toISOString(), name = "Hardenduro " + new Date(T.t0 || Date.now()).toLocaleDateString("de-DE");
@@ -493,6 +502,7 @@ async function shareGpx() {
   const d = new Date(T.t0 || Date.now()), fn = `hardenduro-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}.gpx`;
   const file = new File([gpxText()], fn, { type: "application/gpx+xml" });
   try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: fn }); return; } } catch (e) { if (e && e.name === "AbortError") return; }
+  if (APK) { xtoast("In der Android-App: Aufnahme über „Menü“ der App speichern und teilen"); return; }
   const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = fn; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); xtoast("GPX gespeichert: " + fn);
 }
 // Demo-Fahrt: simulierte Geländerunde zum Ausprobieren am Schreibtisch

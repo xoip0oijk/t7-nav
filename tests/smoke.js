@@ -74,6 +74,9 @@ const check = (name, ok, info = "") => { results.push(`${ok ? "OK  " : "FAIL"} $
   check("Rückweg zum Start zeigt Luftlinie", /Luftlinie/.test(await p.textContent("#xeNavS")) && /Zurück zu Start/.test(await p.textContent("#xeNavL")));
   await p.click(".xe-nav"); await p.click('.xsheet .it:has-text("Dem GPX-Track folgen")');
   await p.click('.xe-btns [data-a="gpx"]'); await p.waitForTimeout(300); await p.click('.xsheet .it:has-text("Track umkehren")'); await p.waitForTimeout(300);
+  await p.evaluate(async () => { const gpx = '<gpx><trk><name>Testrunde</name><trkseg><trkpt lat="50.9" lon="7.9"/><trkpt lat="50.91" lon="7.91"/></trkseg></trk></gpx>'; await new Promise((res, rej) => { const r = indexedDB.open("t7nav"); r.onsuccess = () => { const tx = r.result.transaction("lib", "readwrite"); tx.objectStore("lib").put({ name: "Testrunde.gpx", src: "import", date: Date.now(), text: gpx }, "import/Testrunde.gpx"); tx.oncomplete = res; tx.onerror = rej; }; }); });
+  await p.click('.xe-btns [data-a="gpx"]'); await p.waitForTimeout(600);
+  check("GPX-Menü: Bibliothek der App wird aufgelistet", /Testrunde\.gpx/.test(await p.textContent(".xsheet")) && /Importiert · 1,3 km/.test(await p.textContent(".xsheet")), (await p.textContent(".xsheet")).slice(-120)); await p.mouse.click(195, 30);
   check("GPX: Track umkehren", await p.evaluate(() => { const s = window.T7X.state(); return s.RT.rev && s.RT.pts[0][0] === s.RT.src[s.RT.src.length - 1][0]; }));
   await p.click('[data-a="zout"]'); await p.click('[data-a="zin"]');
   await p.evaluate(() => window.T7X.demo(true)); await p.waitForTimeout(1500);
