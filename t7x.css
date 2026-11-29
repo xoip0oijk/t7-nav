@@ -57,11 +57,11 @@ body.x-pe #t7rotate { display: none !important; }
 /* ---- Hardenduro */
 .xe { position: absolute; inset: 0; display: grid; gap: 8px; padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
   grid-template-rows: auto auto minmax(0, 1fr) auto auto auto; grid-template-columns: minmax(0, 1fr); }
-.xe-head { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.xe-head { display: flex; align-items: center; gap: 8px; min-height: 48px; }
 .xe-head b { font: 800 20px var(--font-display), sans-serif; letter-spacing: .12em; text-transform: uppercase; }
 .xe-head .grow { flex: 1; }
 .xe-head .st { font-size: 13px; font-weight: 700; color: var(--x-dim); white-space: nowrap; }
-.xbtn { border: 1px solid var(--x-line); background: var(--x-card); border-radius: 14px; min-width: 48px; min-height: 44px; padding: 0 12px; font-size: 15px; font-weight: 800; letter-spacing: .04em; }
+.xbtn { border: 1px solid var(--x-line); background: var(--x-card); border-radius: 14px; min-width: 52px; min-height: 48px; padding: 0 12px; font-size: 15px; font-weight: 800; letter-spacing: .04em; }
 .xbtn.acc { background: var(--x-acc); border-color: var(--x-acc); color: #fff !important; }
 .xe-sp { display: flex; align-items: baseline; justify-content: center; gap: 8px; align-self: center; }
 .xe-sp .xnum { font-size: min(34vw, 17dvh); }
@@ -78,7 +78,7 @@ body.x-pe #t7rotate { display: none !important; }
 .xe-btns button i { font-style: normal; font-size: 24px; line-height: 1; }
 .xe-btns button.rec { background: var(--x-acc); border-color: var(--x-acc); color: #fff; }
 .xe-btns button.recon { border-color: var(--x-warn); color: var(--x-warn); }
-.xe-btns button.sos { background: var(--x-warn); border-color: var(--x-warn); color: #fff; }
+.xe-btns button.sos { background: color-mix(in srgb, var(--x-warn) 10%, var(--x-card)); border-color: var(--x-warn); color: var(--x-warn); }
 .xe-btns button.run { border-color: var(--x-ok); color: var(--x-ok); }
 .xe-btns button:active, .xbtn:active { transform: scale(.97); }
 
@@ -90,9 +90,9 @@ body.x-pe #t7rotate { display: none !important; }
 .xe-top .c { border-left: 1px solid var(--x-line); display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 6px 10px; min-width: 0; }
 .xe-top .c .xnum { font-size: min(8.4vw, 4.6dvh); }
 .xe-map { background: var(--x-card2); }
-.xe-chip { position: absolute; left: 8px; top: 8px; max-width: calc(100% - 76px); border: 1px solid var(--x-line); background: var(--x-card); border-radius: 12px; min-height: 40px; padding: 4px 12px; font-size: 14px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
-.xe-zoom { position: absolute; right: 8px; top: 8px; display: flex; flex-direction: column; gap: 8px; }
-.xe-zoom button { width: 52px; height: 52px; border-radius: 14px; border: 1px solid var(--x-line); background: var(--x-card); font-size: 26px; font-weight: 700; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+.xe-chip { position: absolute; left: 8px; top: 8px; max-width: calc(100% - 86px); border: 1px solid var(--x-line); background: color-mix(in srgb, var(--x-card) 88%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); border-radius: 14px; min-height: 48px; padding: 4px 12px; font-size: 14px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+.xe-zoom { position: absolute; right: 8px; top: 8px; display: flex; flex-direction: column; gap: 10px; }
+.xe-zoom button { width: 60px; height: 60px; border-radius: 14px; border: 1px solid var(--x-line); background: var(--x-card); font-size: 30px; font-weight: 700; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
 .xe-zoom button.on { color: var(--x-acc) !important; }
 .xe-off { position: absolute; left: 50%; bottom: 44px; transform: translateX(-50%); background: var(--x-warn); color: #fff; font-size: 17px; font-weight: 800; padding: 8px 16px; border-radius: 99px; white-space: nowrap; box-shadow: 0 3px 12px rgba(0,0,0,.3); }
 .xe-nav { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 12px; padding: 8px 12px; cursor: pointer; }
@@ -101,7 +101,7 @@ body.x-pe #t7rotate { display: none !important; }
 .xe-nav .d .xnum { font-size: min(10.5vw, 5.4dvh); }
 .xe-nav .s { display: flex; flex-direction: column; gap: 3px; min-width: 0; text-align: right; }
 .xe-nav .s b { font-size: 16px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.xe-nav .s span { font-size: 12.5px; font-weight: 600; color: var(--x-dim); line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.xe-nav .s span { font-size: 14px; font-weight: 700; color: color-mix(in srgb, var(--x-fg) 72%, var(--x-dim)); line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .xe-btns button.pri { background: var(--x-acc); border-color: var(--x-acc); color: #fff; }
 .xe-stats > div[data-a] { cursor: pointer; }
 @media (orientation: landscape) {
@@ -119,7 +119,7 @@ body.x-pe #t7rotate { display: none !important; }
   .xe-map { grid-column: 2; grid-row: 2 / 5; }
   .xe-btns { grid-column: 1 / -1; }
   .xe-btns button { min-height: 48px; flex-direction: row; gap: 10px; font-size: 13px; }
-  .xe-zoom button { width: 46px; height: 46px; }
+  .xe-zoom { gap: 8px; } .xe-zoom button { width: 52px; height: 52px; }
 }
 @media (orientation: portrait) and (max-height: 700px) {
   .xe { gap: 6px; }
@@ -165,7 +165,7 @@ body.x-pe #t7rotate { display: none !important; }
 .xsheet .it small { display: block; font-size: 13px; font-weight: 600; color: var(--x-dim); }
 .xsheet .it i { font-style: normal; font-size: 24px; width: 30px; text-align: center; flex: none; }
 .xsheet .it span { flex: 1; min-width: 0; }
-.xsheet .it em { font-style: normal; font-size: 20px; padding: 6px 10px; color: var(--x-warn); }
+.xsheet .it em { font-style: normal; font-size: 22px; min-width: 52px; min-height: 48px; display: grid; place-items: center; margin: -4px -8px -4px 0; border-left: 1px solid var(--x-line); color: var(--x-warn); }
 .xsheet .it.acc { background: var(--x-acc); border-color: var(--x-acc); color: #fff !important; }
 .xsheet .it.acc small { color: rgba(255,255,255,.85); }
 .xsheet .coords { font-size: 30px; text-align: center; padding: 6px 0; -webkit-user-select: text; user-select: text; }
@@ -176,3 +176,8 @@ body.x-pe #t7rotate { display: none !important; }
 #phone .pbtns.x5 { grid-template-columns: repeat(5, 1fr); gap: 6px; }
 #phone .pbtns.x5 button { font-size: 14px; }
 #phone #phBEnduro { background: var(--a-acc); color: #fff; }
+/* Feinschliff im Stil der App: weiche Schatten am Tag, klare Druckrückmeldung */
+#xroot.x-light .xcard, #xroot.x-light .xe-btns button { box-shadow: 0 1px 2px rgba(20,30,50,.05), 0 6px 18px rgba(20,30,50,.06); }
+#xroot.x-light .xe-btns button.pri { box-shadow: 0 6px 18px color-mix(in srgb, var(--x-acc) 35%, transparent); }
+.xe-zoom button:active, .xsheet .it:active, .xchk:active { transform: scale(.97); filter: brightness(.94); }
+.xe-top .xe-sp .xnum { color: var(--x-fg); letter-spacing: -.01em; }

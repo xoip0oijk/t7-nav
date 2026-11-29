@@ -50,6 +50,7 @@ function onGps(g) {
   if (!g.fix) return;
   if (g.brg != null && (g.spd || 0) > 4) X.head = g.brg;
   if (!X.lastPos || distM(X.lastPos[0], X.lastPos[1], g.lat, g.lon) > 200) { X.lastPos = [+g.lat.toFixed(5), +g.lon.toFixed(5)]; LS.set("t7x_pos", X.lastPos); }
+  if ((g.spd || 0) > 3) X.vAvg = X.vAvg ? X.vAvg + (g.spd - X.vAvg) * .03 : g.spd;   // geglättetes Tempo für die Restzeit
   if (T.on) record(g, t);
   updateNav(g);
 }
@@ -120,7 +121,7 @@ async function askSensors() {
 let listening = false;
 function listenSensors() { if (listening) return; listening = true; window.addEventListener("devicemotion", onMotion); window.addEventListener("deviceorientation", onOrient); window.addEventListener("deviceorientationabsolute", onOrient); }
 const needsAsk = () => window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === "function";
-const heading = () => (X.gps && X.gps.fix && X.gps.brg != null && (X.gps.spd || 0) > 4) ? X.gps.brg : (X.compass != null ? X.compass : X.head);
+const heading = () => (X.gps && X.gps.fix && X.gps.brg != null && (X.gps.spd || 0) > 4) ? X.gps.brg : (X.head != null ? X.head : X.compass);   // im Stand die letzte Fahrtrichtung halten (Kompass am Lenker ist unruhig)
 
 // ---------------------------------------------------------------- Tageslicht (Sonnenauf-/untergang, ohne Netz)
 function sunTimes(lat, lon, date = new Date()) {
@@ -157,18 +158,23 @@ function xtoast(m) {
   let t = root.querySelector(".xtoast"); if (!t) { t = document.createElement("div"); t.className = "xtoast"; root.appendChild(t); }
   t.textContent = m; t.classList.add("on"); clearTimeout(toastH); toastH = setTimeout(() => t.classList.remove("on"), 2400);
 }
+let wl = null;   // Bildschirm im Hardenduro-Modus anlassen (wo das Gerät es erlaubt)
+async function wake(on) {
+  try { if (on) { if (!wl && navigator.wakeLock) { wl = await navigator.wakeLock.request("screen"); wl.addEventListener("release", () => { wl = null; }); } } else if (wl) { const w = wl; wl = null; await w.release(); } } catch (e) { wl = null; }
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && X.view === "enduro") wake(true); });
 const isPortrait = () => window.matchMedia("(orientation: portrait)").matches;
 function open(view) {
   ensureRoot(); X.view = view; X.sheet = null; root.classList.add("on");
   root.innerHTML = view === "enduro" ? enduroHtml() : toolsHtml();
   if (view === "enduro") { if (!needsAsk()) listenSensors(); }
-  paint();
+  wake(view === "enduro"); X.redraw = true; paint();
 }
 const hasPhone = () => !!$("phone");   // die App hat auf dem Handy eine eigene Fahrer-Ansicht (auch hochkant)
 const autoPortrait = () => CFG.portrait && !hasPhone();
 function close() {
   if (isPortrait() && autoPortrait()) { if (X.view !== "enduro") open("enduro"); else xtoast("Für Karte & Navigation das iPhone quer drehen"); return; }
-  X.view = null; if (root) { root.classList.remove("on"); root.innerHTML = ""; }
+  X.view = null; wake(false); if (root) { root.classList.remove("on"); root.innerHTML = ""; }
 }
 function syncOrientation() {
   const p = isPortrait();
@@ -195,14 +201,26 @@ function setRt(j, keepRev) {
   NAV = null; navKey = "";
   if (!j || !j.pts || j.pts.length < 2) { RT = null; return; }
   let pts = j.pts.map((p) => [+p[0], +p[1]]).filter((p) => isFinite(p[0]) && isFinite(p[1])); if (pts.length < 2) { RT = null; return; }
-  const name = j.name || "GPX-Track", rev = keepRev ? !!j.rev : LS.get("t7x_rev", "") === name;
+  const name = j.name || "GPX-Track", rev = keepRev ? !!j.rev : LS.get("t7x_rev", "") === name + "|" + pts.length;
   if (rev) pts = pts.slice().reverse();
   const cum = new Float64Array(pts.length); for (let i = 1; i < pts.length; i++) cum[i] = cum[i - 1] + distM(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]);
-  RT = { name, rev, src: j.pts, srcW: j.wpts || [], pts, cum, L: cum[pts.length - 1], wpts: [] };
+  RT = { name, rev, src: j.pts, srcW: j.wpts || [], pts, cum, L: cum[pts.length - 1], wpts: [], turns: [] };
   for (const w of j.wpts || []) { if (!isFinite(w.lat) || !isFinite(w.lon)) continue; const n = nearest(w.lat, w.lon, 0, pts.length - 1); RT.wpts.push({ name: w.name || "Wegpunkt", lat: w.lat, lon: w.lon, d: n.off < 400 ? n.d : -1 }); }
   RT.wpts.sort((a, b) => a.d - b.d); X.navMode = "gpx";
+  // scharfe Richtungswechsel vorab suchen (Richtung 30 m davor gegen 30 m danach)
+  let a = 0, b = 0, lastD = -1e9; const N = pts.length;
+  for (let i = 1; i < N - 1; i++) {
+    while (a < i - 1 && cum[i] - cum[a + 1] >= 30) a++;
+    if (b < i + 1) b = i + 1; while (b < N - 1 && cum[b] - cum[i] < 30) b++;
+    if (cum[i] - cum[a] < 12 || cum[b] - cum[i] < 12) continue;
+    const ang = ((bearing(pts[i][0], pts[i][1], pts[b][0], pts[b][1]) - bearing(pts[a][0], pts[a][1], pts[i][0], pts[i][1]) + 540) % 360) - 180;
+    if (Math.abs(ang) < 60) continue;
+    const t = RT.turns[RT.turns.length - 1];
+    if (t && cum[i] - lastD < 45) { if (Math.abs(ang) > Math.abs(t.ang)) { t.d = cum[i]; t.ang = ang; } } else RT.turns.push({ d: cum[i], ang });
+    lastD = cum[i];
+  }
 }
-function reverseRt() { if (!RT) return; const rev = !RT.rev; LS.set("t7x_rev", rev ? RT.name : ""); setRt({ name: RT.name, pts: RT.src, wpts: RT.srcW, rev }, true); xtoast(rev ? "Track wird rückwärts gefahren" : "Track wieder in Originalrichtung"); }
+function reverseRt() { if (!RT) return; const rev = !RT.rev; LS.set("t7x_rev", rev ? RT.name + "|" + RT.pts.length : ""); setRt({ name: RT.name, pts: RT.src, wpts: RT.srcW, rev }, true); xtoast(rev ? "Track wird rückwärts gefahren" : "Track wieder in Originalrichtung"); }
 function updateNav(g) {
   if (!RT) { NAV = null; return; }
   const key = g.lat.toFixed(6) + g.lon.toFixed(6); if (key === navKey) return; navKey = key;
@@ -213,8 +231,11 @@ function updateNav(g) {
   r.ahead = bearing(g.lat, g.lon, RT.pts[j][0], RT.pts[j][1]);
   r.back = bearing(g.lat, g.lon, r.lat, r.lon);
   r.left = RT.L - r.d; r.next = RT.wpts.find((w) => w.d > r.d + 25) || null;
+  r.turn = RT.turns.find((t) => t.d > r.d + 8) || null;
+  const dW = r.next ? r.next.d - r.d : 1e9, dT = r.turn ? r.turn.d - r.d : 1e9; r.near = Math.min(dW, dT) < 1e9 ? Math.min(dW, dT) : null;
   NAV = r;
 }
+const offLim = () => clamp(1.5 * ((X.gps && X.gps.acc) || 0), 35, 90);   // ungenaues GPS: später „daneben“ melden
 const gpxMode = () => !!RT && X.navMode !== "back";
 
 // ---------------------------------------------------------------- Hardenduro-Ansicht
@@ -240,10 +261,10 @@ function enduroHtml() {
   <div class="xcard xe-stats">
     <div><span class="xlbl">Fahrzeit</span><span class="xnum" id="xeTime">--</span></div>
     <div><span class="xlbl">Strecke</span><span class="xnum" id="xeDist">--</span></div>
-    <div><span class="xlbl">Aufstieg</span><span class="xnum" id="xeUp">--</span></div>
-    <div data-a="sens"><span class="xlbl">Steigung</span><span class="xnum" id="xePitch">--</span></div>
-    <div data-a="sens"><span class="xlbl">Schräglage</span><span class="xnum" id="xeRoll">--</span></div>
-    <div><span class="xlbl">Tageslicht</span><span class="xnum" id="xeSun">--</span></div>
+    <div><span class="xlbl">Aufstieg ≈</span><span class="xnum" id="xeUp">--</span></div>
+    <div data-a="sens"><span class="xlbl">Steigung ≈</span><span class="xnum" id="xePitch">--</span></div>
+    <div data-a="sens"><span class="xlbl">Schräglage ≈</span><span class="xnum" id="xeRoll">--</span></div>
+    <div><span class="xlbl">Sonne noch</span><span class="xnum" id="xeSun">--</span></div>
   </div>
   <div class="xe-btns">
     <button data-a="gpx" class="pri"><i>⌁</i>GPX</button>
@@ -261,11 +282,14 @@ function target() {
   return null;
 }
 // Kartenkacheln (Topo, wie in der App; der Service Worker hält sie für unterwegs im Speicher)
-const TILE = {}; let tileN = 0;
+const TILE = {}; let tileN = 0, frame = 0;
 function tileImg(z, x, y) {
   const k = `${z}/${x}/${y}`; let t = TILE[k];
-  if (!t) { if (tileN > 260) { for (const q in TILE) delete TILE[q]; tileN = 0; } t = TILE[k] = new Image(); tileN++; t.src = `https://tile.opentopomap.org/${k}.png`; }
-  return t.complete && t.naturalWidth ? t : null;
+  if (t && t.err && Date.now() - t.t0 > 30000) { delete TILE[k]; tileN--; t = null; }   // fehlgeschlagene Kachel später erneut versuchen
+  if (!t) { if (tileN > 260) for (const q in TILE) if (TILE[q].u < frame - 3) { delete TILE[q]; tileN--; }   // nur lange nicht gebrauchte Kacheln verwerfen
+    t = TILE[k] = new Image(); tileN++; t.t0 = Date.now(); t.onerror = () => { t.err = true; }; t.src = `https://tile.opentopomap.org/${k}.png`; }
+  t.u = frame;
+  return t.err ? false : t.complete && t.naturalWidth ? t : null;
 }
 const mercX = (lon) => (lon + 180) / 360, mercY = (lat) => (1 - Math.log(Math.tan(lat * RAD) + 1 / Math.cos(lat * RAD)) / Math.PI) / 2;
 function drawMap(hd) {
@@ -274,17 +298,23 @@ function drawMap(hd) {
   const gp = X.gps && X.gps.lat != null ? X.gps : null, nT = T.pts.length;
   const me = gp || (nT ? { lat: T.pts[nT - 1][0], lon: T.pts[nT - 1][1] } : RT ? { lat: RT.pts[0][0], lon: RT.pts[0][1] } : X.lastPos ? { lat: X.lastPos[0], lon: X.lastPos[1] } : null);
   if (!me) { g.fillStyle = col.dim; g.font = "600 14px sans-serif"; g.textAlign = "center"; g.fillText("Warte auf GPS …", w / 2, h / 2); return; }
-  const zoomM = ZOOMS[clamp(CFG.zoom, 0, ZOOMS.length - 1)], sc = (w / 2) / zoomM, rot = -(hd || 0) * RAD, cx = w / 2, cy = h * .62;
+  let zi = clamp(CFG.zoom, 0, ZOOMS.length - 1);
+  if (gp && NAV && gpxMode()) {   // Zoom-Automatik: abseits so weit heraus, dass der Track zu sehen ist; vor Kurve/Wegpunkt hinein
+    if (NAV.off > offLim()) while (zi < ZOOMS.length - 1 && ZOOMS[zi] * .8 < NAV.off) zi++;
+    else if (zi > 1 && NAV.near != null && NAV.near < 150) zi = 1;
+  }
+  const zoomM = ZOOMS[zi], sc = (w / 2) / zoomM, rot = -(hd || 0) * RAD, cx = w / 2, cy = h * .62;
   const mx = mercX(me.lon), my = mercY(me.lat), k = sc * 40075016.686 * Math.cos(me.lat * RAD), cr = Math.cos(rot), sr = Math.sin(rot);
   const P = (la, lo) => { const x = (mercX(lo) - mx) * k, y = (mercY(la) - my) * k; return [cx + x * cr - y * sr, cy + x * sr + y * cr]; };
   if (CFG.map !== "aus") {
-    let z = clamp(Math.round(Math.log2(k / 256)), 3, 17), n = 2 ** z, ts = k / n; const R = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy));
+    let z = clamp(Math.round(Math.log2(k / 256)), 3, 17), n = 2 ** z, ts = k / n; const R = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy)); let drawn = 0, errs = 0; frame++;
     while (z > 3 && (2 * R / ts + 1) ** 2 > 42) { z--; n = 2 ** z; ts = k / n; }
     g.save(); g.translate(cx, cy); g.rotate(rot); if (root.classList.contains("x-light") === false) g.globalAlpha = .5;
     for (let tx = Math.floor(mx * n - R / ts); tx <= Math.floor(mx * n + R / ts); tx++) for (let ty = Math.floor(my * n - R / ts); ty <= Math.floor(my * n + R / ts); ty++) {
-      if (ty < 0 || ty >= n) continue; const im = tileImg(z, ((tx % n) + n) % n, ty); if (im) g.drawImage(im, (tx / n - mx) * k, (ty / n - my) * k, ts + .6, ts + .6);
+      if (ty < 0 || ty >= n) continue; const im = tileImg(z, ((tx % n) + n) % n, ty); if (im) { drawn++; g.drawImage(im, (tx / n - mx) * k, (ty / n - my) * k, ts + .6, ts + .6); } else if (im === false) errs++;
     }
     g.restore();
+    if (!drawn && errs) { g.font = "700 13px sans-serif"; g.textAlign = "center"; g.fillStyle = col.dim; g.fillText("Karte offline – der Track wird trotzdem geführt", w / 2, 76); }
   }
   g.lineJoin = "round"; g.lineCap = "round";
   const path = (pts, a, b, step) => { g.beginPath(); let first = true; for (let i = a; i <= b; i += step) { const [x, y] = P(pts[i][0], pts[i][1]); if (first) { g.moveTo(x, y); first = false; } else g.lineTo(x, y); } if ((b - a) % step) { const [x, y] = P(pts[b][0], pts[b][1]); g.lineTo(x, y); } };
@@ -298,7 +328,7 @@ function drawMap(hd) {
     for (const wp of RT.wpts) { const [x, y] = P(wp.lat, wp.lon); if (x < -20 || y < -20 || x > w + 20 || y > h + 20) continue; g.fillStyle = col.card; g.beginPath(); g.arc(x, y, 7, 0, 7); g.fill(); g.fillStyle = col.acc; g.beginPath(); g.arc(x, y, 4.5, 0, 7); g.fill(); if (zoomM <= 600) { g.font = "700 12px sans-serif"; g.textAlign = "left"; g.lineWidth = 3; g.strokeStyle = col.card; g.strokeText(wp.name.slice(0, 22), x + 10, y); g.fillStyle = col.fg; g.fillText(wp.name.slice(0, 22), x + 10, y); g.textAlign = "center"; g.font = "800 12px sans-serif"; } }
     const dot = (p, ch, c2) => { const [x, y] = P(p[0], p[1]); g.fillStyle = c2; g.beginPath(); g.arc(x, y, 11, 0, 7); g.fill(); g.fillStyle = "#fff"; g.fillText(ch, x, y + 1); };
     dot(RT.pts[n - 1], "Z", col.fg === "#fff" ? col.dim : "#111"); dot(RT.pts[0], "S", col.ok);
-    if (gp && NAV && NAV.off > 35 && gpxMode()) { const [x, y] = P(NAV.lat, NAV.lon); g.setLineDash([6, 6]); g.strokeStyle = col.warn; g.lineWidth = 3; g.beginPath(); g.moveTo(cx, cy); g.lineTo(x, y); g.stroke(); g.setLineDash([]); }
+    if (gp && NAV && NAV.off > offLim() && gpxMode()) { const [x, y] = P(NAV.lat, NAV.lon); g.setLineDash([6, 6]); g.strokeStyle = col.warn; g.lineWidth = 3; g.beginPath(); g.moveTo(cx, cy); g.lineTo(x, y); g.stroke(); g.setLineDash([]); }
   }
   g.font = "800 12px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
   const tg = !gpxMode() ? target() : null;
@@ -315,6 +345,13 @@ function drawMap(hd) {
   g.save(); g.translate(w - 22, h - 24); g.fillStyle = col.card; g.beginPath(); g.arc(0, 0, 15, 0, 7); g.fill(); g.rotate(rot); g.fillStyle = col.warn; g.beginPath(); g.moveTo(0, -11); g.lineTo(5, 0); g.lineTo(-5, 0); g.fill(); g.fillStyle = col.dim; g.beginPath(); g.moveTo(0, 11); g.lineTo(5, 0); g.lineTo(-5, 0); g.fill(); g.restore();
 }
 const set = (id, txt, c) => { const e = $(id); if (!e) return; if (e.textContent !== txt) e.textContent = txt; if (c !== undefined) { if (c) e.dataset.c = c; else delete e.dataset.c; } };
+const etaTxt = (s) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? m + " min" : `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")} h`; };
+function navHint() {
+  const dW = NAV.next ? NAV.next.d - NAV.d : 1e9, dT = NAV.turn ? NAV.turn.d - NAV.d : 1e9;
+  if (dT < 300 && dT <= dW) return `${Math.abs(NAV.turn.ang) >= 115 ? "Spitzkehre" : "Scharfe Kurve"} ${NAV.turn.ang > 0 ? "rechts" : "links"} in ${fmtDist(dT)}`;
+  if (NAV.next) return `${NAV.next.name.slice(0, 26)} in ${fmtDist(dW)}`;
+  return `${Math.round(NAV.d / RT.L * 100)} % gefahren` + (X.vAvg > 4 ? ` · noch ca. ${etaTxt(NAV.left / (X.vAvg / 3.6))}` : "");
+}
 function paintEnduro() {
   const g = X.gps, fresh = g && Date.now() - g.t < 6000, fix = fresh && g.fix;
   set("xeGps", fix ? `GPS ±${Math.round(g.acc || 0)} m` : X.demo ? "DEMO" : "kein GPS", fix ? (g.acc > 25 ? "amber" : "ok") : "warn");
@@ -330,10 +367,10 @@ function paintEnduro() {
   if (gpxMode()) {
     set("xeNavL", "Rest bis Ziel");
     if (me && NAV) {
-      const away = NAV.off > 35, done = NAV.left < 30 && !away;
+      const away = NAV.off > offLim(), done = NAV.left < 30 && !away;
       set("xeNavD", fmtDist(NAV.left));
       set("xeNavS", done ? "Ziel erreicht" : away ? `${fmtDist(NAV.off)} daneben` : "Auf dem Track", done ? "ok" : away ? "warn" : "ok");
-      set("xeNavH", away ? "Pfeil zeigt zum Track zurück" : NAV.next ? `${NAV.next.name.slice(0, 26)} in ${fmtDist(NAV.next.d - NAV.d)}` : `${Math.round(NAV.d / RT.L * 100)} % gefahren`);
+      set("xeNavH", away ? "Pfeil zeigt zum Track zurück" : navHint());
       dir = away ? NAV.back : NAV.ahead; if (away) offTxt = `↩ ${fmtDist(NAV.off)} zum Track`;
     } else { set("xeNavD", fmtDist(RT.L)); set("xeNavS", "Warte auf GPS …", ""); set("xeNavH", "Track ist geladen"); }
   } else {
@@ -343,7 +380,7 @@ function paintEnduro() {
   }
   if (ar) { ar.style.transform = `rotate(${dir == null ? 0 : Math.round(dir - (hd || 0))}deg)`; ar.style.opacity = dir == null ? .2 : 1; ar.dataset.c = offTxt ? "warn" : ""; }
   if (off) { off.hidden = !offTxt; if (offTxt && off.textContent !== offTxt) off.textContent = offTxt; }
-  drawMap(hd);
+  if (X.redraw || (X.tick = (X.tick | 0) + 1) % 2 === 0) { X.redraw = false; drawMap(hd); }   // Karte 2,5-mal je Sekunde reicht (Akku)
   // Werte
   const p = X.pitch, r = X.roll;
   set("xeTime", T.pts.length || T.on ? hms(T.move) : "--");
@@ -386,7 +423,7 @@ function toolsHtml() {
     </div>
     <div class="xcard"><h3>Tour &amp; Punkte</h3>
       <p>${T.pts.length ? `${T.on ? "Läuft seit" : "Aufgezeichnet:"} ${hhmm(new Date(T.t0))} · ${de(T.dist / 1000, 1)} km · ${hms(T.move)} Fahrzeit · ↑ ${de(Math.round(T.up))} m · ${T.marks.length} Punkt${T.marks.length === 1 ? "" : "e"} · Vmax ${Math.round(T.vmax)} km/h` : "Noch keine Hardenduro-Tour aufgezeichnet."}</p>
-      <div class="row"><button class="xbtn grow" data-a="gpx" ${T.pts.length < 2 ? "disabled style='opacity:.4'" : ""}>Als GPX teilen</button><button class="xbtn" data-a="tourNew" ${T.pts.length ? "" : "disabled style='opacity:.4'"}>Verwerfen</button></div>
+      <div class="row"><button class="xbtn grow" data-a="gpxShare" ${T.pts.length < 2 && !T.marks.length ? "disabled style='opacity:.4'" : ""}>Als GPX teilen</button><button class="xbtn" data-a="tourNew" ${T.pts.length ? "" : "disabled style='opacity:.4'"}>Verwerfen</button></div>
     </div>
     <div class="xcard"><h3>Design &amp; Verhalten</h3>
       <div><div class="xlbl" style="margin-bottom:6px">Design der App</div><div class="xseg"><button class="${CFG.design !== "rally" ? "on" : ""}" data-a="design" data-v="klassik">Wie die APK</button><button class="${CFG.design === "rally" ? "on" : ""}" data-a="design" data-v="rally">Rally (dunkle Leiste)</button></div></div>
@@ -416,7 +453,7 @@ function closeSheet() { const s = root && root.querySelector(".xsheet"); if (s) 
 
 // ---------------------------------------------------------------- Aktionen
 function tourStart() {
-  if (!T.pts.length) { T = newTour(); T.t0 = Date.now(); }
+  if (!T.pts.length) { const keep = T.marks || []; T = newTour(); T.marks = keep; T.t0 = Date.now(); }   // vorher gemerkte Punkte bleiben
   T.on = true; X.lastT = 0; X.lastAlt = null; saveTour(); xtoast(T.pts.length ? "Aufnahme läuft weiter" : "Aufnahme gestartet – Startpunkt wird gemerkt");
 }
 function tourMenu() {
@@ -442,7 +479,7 @@ function markMenu() {
 const LIB_SEQ = -7707; let libWait = null;
 async function gpxMenu() {
   const A = window.Android || {}, items = [];
-  if (RT) items.push({ icon: "⇄", label: "Track umkehren", sub: RT.rev ? "wird gerade rückwärts gefahren" : "vom Ziel zum Start fahren", fn: reverseRt }, { icon: "✕", label: "Track entfernen", sub: RT.name, fn: () => { A.clearRoute && A.clearRoute(); setRt(null); LS.set("t7x_rev", ""); } });
+  if (RT) items.push({ icon: "⇄", label: "Track umkehren", sub: RT.rev ? "wird gerade rückwärts gefahren" : "vom Ziel zum Start fahren", fn: reverseRt }, { icon: "✕", label: "Track entfernen", sub: RT.name, fn: () => sheet("Track entfernen?", `<p><b>${esc(RT.name)}</b> wird aus der Führung genommen. Die Datei bleibt in der Bibliothek.</p>`, [{ icon: "✕", label: "Ja, entfernen", fn: () => { A.clearRoute && A.clearRoute(); setRt(null); LS.set("t7x_rev", ""); xtoast("Track entfernt"); } }, { icon: "←", label: "Abbrechen", acc: true, fn: () => {} }]) });
   items.push({ icon: "＋", label: "GPX-Datei importieren", sub: "aus Dateien, AirDrop, Downloads …", acc: !RT, fn: () => { A.pickGpx ? A.pickGpx() : xtoast("Import hier nicht verfügbar"); } });
   if (X.demo) items.push({ icon: "◎", label: "Beispiel-Runde laden", sub: "zum Ausprobieren mit der Demo-Fahrt", fn: sampleRoute });
   // Bibliothek über die Schnittstelle der App (Android: Dateien der App, iPhone/Browser: Browserspeicher)
@@ -466,7 +503,7 @@ function targetMenu() {
   if (RT) items.push({ icon: "⌁", label: "Dem GPX-Track folgen", sub: RT.name, acc: gpxMode(), fn: () => { X.navMode = "gpx"; } });
   const back = (fn) => () => { X.navMode = "back"; fn(); };
   if (T.pts.length) items.push({ icon: "S", label: "Zurück zum Start der Aufnahme", sub: dOf(T.pts[0][0], T.pts[0][1]), acc: !gpxMode() && T.tgt < 0, fn: back(() => { T.tgt = -1; saveTour(); }) });
-  T.marks.forEach((m, i) => items.push({ icon: MARKS[m.k][0], label: `${MARKS[m.k][1]} ${m.n}`, sub: [dOf(m.lat, m.lon), hhmm(new Date(m.t))].filter(Boolean).join(" · "), acc: !gpxMode() && T.tgt === i, del: true, fn: back(() => { T.tgt = i; saveTour(); }), rm: () => { T.marks.splice(i, 1); if (T.tgt === i) T.tgt = -1; else if (T.tgt > i) T.tgt--; saveTour(); targetMenu(); } }));
+  T.marks.forEach((m, i) => items.push({ icon: MARKS[m.k][0], label: `${MARKS[m.k][1]} ${m.n}`, sub: [dOf(m.lat, m.lon), hhmm(new Date(m.t))].filter(Boolean).join(" · "), acc: !gpxMode() && T.tgt === i, del: true, fn: back(() => { T.tgt = i; saveTour(); }), rm: () => sheet("Punkt löschen?", `<p>${esc(MARKS[m.k][1])} ${m.n} wird gelöscht.</p>`, [{ icon: "✕", label: "Ja, löschen", fn: () => { T.marks.splice(i, 1); if (T.tgt === i) T.tgt = -1; else if (T.tgt > i) T.tgt--; saveTour(); targetMenu(); } }, { icon: "←", label: "Abbrechen", acc: true, fn: targetMenu }]) }));
   if (!items.length) { gpxMenu(); return; }
   sheet("Wohin führen?", "<p>GPX-Track: Pfeil folgt dem Track. Zurück: Pfeil zeigt die Luftlinie, die gepunktete Spur deinen gefahrenen Weg.</p>", items);
 }
@@ -482,23 +519,23 @@ function posText() {
 }
 function sosMenu() {
   const p = posText();
-  if (!p) { sheet("Standort", "<p>Noch keine Position – GPS braucht freie Sicht zum Himmel. Im Notfall: <b>112</b> wählen, das Handy übermittelt den Standort beim Notruf in der Regel automatisch.</p>", (APK ? [] : [{ icon: "☎", label: "112 anrufen", acc: true, fn: () => { location.href = "tel:112"; } }]).concat([{ icon: "←", label: "Schließen", fn: () => {} }])); return; }
+  if (!p) { sheet("Standort", "<p>Noch keine Position – GPS braucht freie Sicht zum Himmel. Im Notfall: <b>112</b> wählen, das Handy übermittelt den Standort beim Notruf in der Regel automatisch (dafür braucht es irgendein Mobilfunknetz).</p>", (APK ? [] : [{ icon: "☎", label: "112 anrufen", acc: true, fn: () => { location.href = "tel:112"; } }]).concat([{ icon: "←", label: "Schließen", fn: () => {} }])); return; }
   sheet("Mein Standort", `<div class="xnum coords">${p.la}, ${p.lo}</div><p>${p.old ? "<b data-c='warn'>Achtung: letzte bekannte Position, gerade kein GPS.</b> " : ""}Dezimalgrad (Breite, Länge) – so kann sie jeder in eine Karten-App eingeben.</p>`, [
     { icon: "⇪", label: "Teilen (WhatsApp, Nachricht …)", acc: true, fn: async () => { try { if (navigator.share) await navigator.share({ text: p.txt }); else { await navigator.clipboard.writeText(p.txt); xtoast("Kopiert – in eine Nachricht einfügen"); } } catch (e) { if (e && e.name !== "AbortError") xtoast("Teilen nicht möglich"); } } },
     { icon: "⧉", label: "Kopieren", fn: async () => { try { await navigator.clipboard.writeText(p.txt); xtoast("Standort kopiert"); } catch { xtoast("Kopieren nicht möglich"); } } },
   ].concat(APK ? [] : [
     { icon: "✉", label: "Als SMS schreiben", fn: () => { location.href = "sms:" + (IOS ? "&" : "?") + "body=" + encodeURIComponent(p.txt); } },
-    { icon: "☎", label: "112 anrufen", sub: "Notruf – übermittelt den Standort in der Regel automatisch", fn: () => { location.href = "tel:112"; } },
+    { icon: "☎", label: "112 anrufen", sub: "Notruf – braucht irgendein Mobilfunknetz", fn: () => { location.href = "tel:112"; } },
   ]));
 }
 function gpxText() {
   const iso = (t) => new Date(t).toISOString(), name = "Hardenduro " + new Date(T.t0 || Date.now()).toLocaleDateString("de-DE");
   return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="T7 Nav" xmlns="http://www.topografix.com/GPX/1/1">\n<metadata><name>${esc(name)}</name><time>${iso(T.t0 || Date.now())}</time></metadata>\n`
     + T.marks.map((m) => `<wpt lat="${m.lat}" lon="${m.lon}">${m.alt != null ? `<ele>${m.alt}</ele>` : ""}<time>${iso(m.t)}</time><name>${esc(MARKS[m.k][1] + " " + m.n)}</name></wpt>\n`).join("")
-    + `<trk><name>${esc(name)}</name><trkseg>\n` + T.pts.map((p) => `<trkpt lat="${p[0]}" lon="${p[1]}"><ele>${p[2]}</ele><time>${iso(p[3])}</time></trkpt>\n`).join("") + `</trkseg></trk>\n</gpx>\n`;
+    + (T.pts.length ? `<trk><name>${esc(name)}</name><trkseg>\n` + T.pts.map((p) => `<trkpt lat="${p[0]}" lon="${p[1]}"><ele>${p[2]}</ele><time>${iso(p[3])}</time></trkpt>\n`).join("") + `</trkseg></trk>\n` : "") + `</gpx>\n`;
 }
 async function shareGpx() {
-  if (T.pts.length < 2) { xtoast("Noch keine Spur aufgezeichnet"); return; }
+  if (T.pts.length < 2 && !T.marks.length) { xtoast("Noch keine Spur und keine Punkte"); return; }
   const d = new Date(T.t0 || Date.now()), fn = `hardenduro-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}.gpx`;
   const file = new File([gpxText()], fn, { type: "application/gpx+xml" });
   try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: fn }); return; } } catch (e) { if (e && e.name === "AbortError") return; }
@@ -531,15 +568,16 @@ function onClick(e) {
   const el = e.target.closest("[data-a]"); if (!el) return;
   const a = el.dataset.a, i = +el.dataset.i;
   if (X.view === "enduro" && !X.sensAsked && needsAsk() && a !== "sens") askSensors();   // erste Berührung: Sensorfreigabe (iPhone)
+  if ((a === "target" || a === "gpx") && !X.demo && X.gps && X.gps.fix && Date.now() - X.gps.t < 6000 && (X.gps.spd || 0) > 20) { xtoast("Erst anhalten – Listen sind während der Fahrt gesperrt"); return; }
   switch (a) {
     case "close": close(); break;
     case "tools": open("tools"); break;
     case "enduro": open("enduro"); if (needsAsk() && !listening) askSensors(); break;
     case "sens": if (needsAsk() && !listening) askSensors(); break;
     case "gpx": gpxMenu(); break;
-    case "zin": CFG.zoom = clamp(CFG.zoom - 1, 0, ZOOMS.length - 1); saveCfg(); paint(); break;
-    case "zout": CFG.zoom = clamp(CFG.zoom + 1, 0, ZOOMS.length - 1); saveCfg(); paint(); break;
-    case "mapStyle": CFG.map = CFG.map === "aus" ? "topo" : "aus"; saveCfg(); xtoast(CFG.map === "aus" ? "Karte aus – nur Track" : "Topo-Karte an"); break;
+    case "zin": X.redraw = true; CFG.zoom = clamp(CFG.zoom - 1, 0, ZOOMS.length - 1); saveCfg(); paint(); break;
+    case "zout": X.redraw = true; CFG.zoom = clamp(CFG.zoom + 1, 0, ZOOMS.length - 1); saveCfg(); paint(); break;
+    case "mapStyle": X.redraw = true; CFG.map = CFG.map === "aus" ? "topo" : "aus"; saveCfg(); xtoast(CFG.map === "aus" ? "Karte aus – nur Track" : "Topo-Karte an"); break;
     case "zero": if (X.demo || !X.sens) { xtoast("Kein Neigungssensor aktiv"); break; } X.zero = { p: X.rawP, r: X.rawR }; LS.set("t7x_zero", X.zero); xtoast("Genullt – jetzige Lage gilt als eben"); break;
     case "tour": tourMenu(); break;
     case "mark": markMenu(); break;
@@ -547,7 +585,7 @@ function onClick(e) {
     case "lap": lap(); break;
     case "lapClear": SW = { t0: 0, laps: [] }; LS.set("t7x_sw", SW); open("tools"); break;
     case "sos": sosMenu(); break;
-    case "gpx": shareGpx(); break;
+    case "gpxShare": shareGpx(); break;
     case "tourNew": if (T.pts.length) confirmNew(); break;
     case "press": CFG.press = i; saveCfg(); open("tools"); break;
     case "pr": { const p = PRESS[i], k = el.dataset.k; p[k] = clamp(Math.round((p[k] + .05 * +el.dataset.d) * 100) / 100, .8, 3.5); LS.set("t7x_press", PRESS); keepScroll(() => open("tools")); break; }
@@ -576,7 +614,7 @@ function init() {
   if (rot && !rot.querySelector(".xrot")) { const b = document.createElement("button"); b.className = "xrot"; b.textContent = "Hardenduro-Modus öffnen"; b.addEventListener("click", () => { CFG.portrait = true; saveCfg(); syncOrientation(); askSensors(); }); rot.appendChild(b); }
   setTimeout(phoneButton, 60); setTimeout(phoneButton, 800);
   window.matchMedia("(orientation: portrait)").addEventListener("change", syncOrientation);
-  window.addEventListener("resize", () => { if (X.view) paint(); });
+  window.addEventListener("resize", () => { if (X.view) { X.redraw = true; paint(); } });
   syncOrientation();
   if (/[?&]xdemo=1/.test(location.search)) demo(true);
 }
