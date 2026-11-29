@@ -1217,7 +1217,7 @@ async function xcImg(url) { const img = new Image(); img.crossOrigin = "anonymou
 async function xcDem(x, y) { const k = x + "/" + y; if (XCT.dem.has(k)) return XCT.dem.get(k); let e = null; try { const d = await xcImg(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/14/${x}/${y}.png`); e = new Float32Array(65536); for (let i = 0; i < 65536; i++) e[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768; } catch (er) {} XCT.dem.set(k, e); return e; }
 async function xcSat(x, y) { const k = x + "/" + y; if (XCT.sat.has(k)) return XCT.sat.get(k); let d = null; try { d = await xcImg(`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/15/${y}/${x}`); } catch (er) {} XCT.sat.set(k, d); return d; }
 async function xcVec(x, y) {
-  const k = x + "/" + y; if (XCT.vec.has(k)) return XCT.vec.get(k); const out = { wood: [], block: [], water: [], ways: [] };
+  const k = x + "/" + y; if (XCT.vec.has(k)) return XCT.vec.get(k); const out = { wood: [], block: [], water: [], ways: [], rivers: [] };
   try { if (!OFM.url) { const tj = await (await fetch("https://tiles.openfreemap.org/planet")).json(); OFM.url = tj.tiles[0]; }
     const buf = await (await fetch(OFM.url.replace("{z}", 14).replace("{x}", x).replace("{y}", y))).arrayBuffer(), n = 2 ** 14;
     for (const L of mvtRead(buf)) { if (!/^(landcover|landuse|building|water|transportation|waterway)$/.test(L.name)) continue;
@@ -1229,7 +1229,8 @@ async function xcVec(x, y) {
         if (L.name === "landcover" && F.type === 3 && /^(wood|forest)$/.test(tg.class || "")) out.wood.push(...rings);
         else if ((L.name === "building" && F.type === 3) || (L.name === "landuse" && F.type === 3 && /^(residential|industrial|commercial|retail|cemetery|garages|railway|quarry|military)$/.test(tg.class || ""))) out.block.push(...rings);
         else if (L.name === "water" && F.type === 3) out.water.push(...rings);
-        else if ((L.name === "transportation" || L.name === "waterway") && F.type === 2) out.ways.push(...rings.map((r) => Object.assign(r, { k: L.name === "waterway" ? "water" : tg.class })));
+        else if (L.name === "waterway" && F.type === 2) out.rivers.push(...rings.map((r) => Object.assign(r, { k: tg.class || "stream" })));
+        else if (L.name === "transportation" && F.type === 2) out.ways.push(...rings.map((r) => Object.assign(r, { k: tg.class, br: tg.brunnel || "" })));
       } } } catch (er) {}
   XCT.vec.set(k, out); return out;
 }
@@ -1248,7 +1249,7 @@ async function xcBuild() {
     for (let i = 0; i < t14.length; i += 6) await Promise.all(t14.slice(i, i + 6).flatMap(([x, y]) => [xcDem(x, y), xcVec(x, y)]));
     for (let i = 0; i < t15.length; i += 6) await Promise.all(t15.slice(i, i + 6).map(([x, y]) => xcSat(x, y)));
     st("Werte Gelände aus …"); await new Promise((r) => setTimeout(r, 0));
-    const N = W * H, ele = new Float32Array(N), forest = new Float32Array(N), block = new Uint8Array(N), way = new Uint8Array(N), inside = new Uint8Array(N);
+    const N = W * H, ele = new Float32Array(N), forest = new Float32Array(N), block = new Uint8Array(N), way = new Uint8Array(N), inside = new Uint8Array(N), river = new Uint8Array(N), bridge = new Uint8Array(N);
     const px = (lat, lon, z, getT) => { const fx = tX(lon, z) , fy = tY(lat, z), x = Math.floor(fx), y = Math.floor(fy), t = getT(x + "/" + y); if (!t) return null; return [t, Math.min(255, Math.floor((fx - x) * 256)), Math.min(255, Math.floor((fy - y) * 256))]; };
     for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const k = j * W + i, p = LL(i, j); inside[k] = xcInPoly(p, poly) ? 1 : 0;
       const d = px(p[0], p[1], 14, (q) => XCT.dem.get(q)); ele[k] = d ? d[0][d[2] * 256 + d[1]] : 0;
@@ -1264,8 +1265,11 @@ async function xcBuild() {
     for (const [x, y] of t14) { const v = XCT.vec.get(x + "/" + y); if (!v) continue;
       for (const r of v.wood) fillPoly(r, (k) => { forest[k] = Math.max(forest[k], .9); });
       for (const r of v.block) fillPoly(r, (k) => { block[k] = 1; });
-      for (const r of v.water) fillPoly(r, (k) => { block[k] = 1; });
-      for (const l of v.ways) { const id = l[0] + "" + l[l.length - 1]; if (seen.has(id)) continue; seen.add(id); if (l.k === "water") line(l, 0, (k) => { way[k] = Math.max(way[k], 1); }); else line(l, /^(track|path)$/.test(l.k) ? 1 : 2, (k) => { way[k] = 2; }); } }
+      for (const r of v.water) fillPoly(r, (k) => { block[k] = 2; });
+      for (const l of v.ways) { const id = l[0] + "" + l[l.length - 1]; if (seen.has(id)) continue; seen.add(id); line(l, /^(track|path)$/.test(l.k) ? 1 : 2, (k) => { way[k] = 2; }); if (l.br === "bridge" || l.br === "ford") line(l, 1, (k) => { bridge[k] = 1; }); }
+      for (const l of v.rivers) { const id = "w" + l[0] + "" + l[l.length - 1]; if (seen.has(id)) continue; seen.add(id); const big = /^(river|canal)$/.test(l.k); line(l, big ? 2 : 1, (k) => { river[k] = Math.max(river[k], big ? 2 : 1); }); } }
+    // Wasser: Flüsse, Kanäle und Wasserflächen sind nur auf Brücken/Furten oder Wegen über das Wasser passierbar, Bäche nur im Notfall
+    for (let k = 0; k < N; k++) { if (river[k] === 2 || (block[k] === 2)) { if (bridge[k] || way[k] === 2) { block[k] = 0; } else block[k] = 1; } }
     // Kosten je Zelle: steile Hänge und Wald gut, Wege meiden, Gebäude/Wasser/Klippen/außerhalb gesperrt
     { const ins2 = inside.slice(); for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const k = j * W + i; if (ins2[k] && (i === 0 || j === 0 || i === W - 1 || j === H - 1 || !ins2[k - 1] || !ins2[k + 1] || !ins2[k - W] || !ins2[k + W])) inside[k] = 0; } }   // 1 Zelle Abstand zum Rand
     const cost = new Float32Array(N), interest = new Float32Array(N); let nOk = 0;
@@ -1273,7 +1277,7 @@ async function xcBuild() {
       const gx = (ele[k + 1] - ele[k - 1]) / (2 * C), gy = (ele[k + W] - ele[k - W]) / (2 * C), slope = Math.atan(Math.hypot(gx, gy)) * 180 / Math.PI;
       if (slope > 38) { cost[k] = Infinity; continue; }
       const sl = Math.max(0, Math.min(1, (slope - 6) / 22)); interest[k] = sl * (.5 + .5 * forest[k]);
-      cost[k] = (way[k] === 2 ? 8 : 1) * (1.6 - .6 * forest[k]) * (1 - .55 * hard * sl) ; nOk++; }
+      cost[k] = (way[k] === 2 ? 8 : 1) * (river[k] === 1 && !bridge[k] ? 25 : 1) * (1.6 - .6 * forest[k]) * (1 - .55 * hard * sl); nOk++; }
     for (let k = 0; k < N; k++) if (!cost[k]) cost[k] = Infinity;
     if (nOk < 50) throw new Error("In der Fläche ist kaum befahrbares Gelände (Gebäude, Wasser oder zu steil).");
     // Start: Kartenmitte, wenn in der Fläche, sonst die gute Zelle nahe dem Schwerpunkt
@@ -1308,9 +1312,9 @@ async function xcBuild() {
       while (st3.length) { const [i0, i1] = st3.pop(); let md = 0, mi = -1; for (let i = i0 + 1; i < i1; i++) { const d = segDist(a[i], a[i0], a[i1]); if (d > md) { md = d; mi = i; } } if (md > tol) { keep[mi] = 1; st3.push([i0, mi], [mi, i1]); } }
       return a.filter((_, i) => keep[i]); };
     pts = dp(pts, C * .8);
-    let L = 0, wald = 0, steil = 0, onWay = 0; for (let q = 1; q < cells.length; q++) { const k = cells[q], a = cells[q - 1], d = (Math.abs(k - a) === 1 || Math.abs(k - a) === W) ? C : C * 1.414; L += d; if (forest[k] > .5) wald += d; if (interest[k] > .4) steil += d; if (way[k] === 2) onWay += d; }
+    let L = 0, wald = 0, steil = 0, onWay = 0, bach = 0; for (const k of cells) if (river[k] === 1 && !bridge[k]) bach++; XC.last = { cells, river, bridge, block, W }; for (let q = 1; q < cells.length; q++) { const k = cells[q], a = cells[q - 1], d = (Math.abs(k - a) === 1 || Math.abs(k - a) === W) ? C : C * 1.414; L += d; if (forest[k] > .5) wald += d; if (interest[k] > .4) steil += d; if (way[k] === 2) onWay += d; }
     push(); E.pts = pts; E.wpts = []; E.name = `Querfeldein ${area.name} ${de(L / 1000, 1)} km`; E.saved = false; fit(); ui();
-    st(`${de(L / 1000, 1)} km · ${Math.round(wald / L * 100)} % Wald · ${Math.round(steil / L * 100)} % steil · ${Math.round(onWay / L * 100)} % auf Wegen – bleibt komplett in der Fläche`);
+    st(`${de(L / 1000, 1)} km · ${Math.round(wald / L * 100)} % Wald · ${Math.round(steil / L * 100)} % steil · ${Math.round(onWay / L * 100)} % auf Wegen${bach ? ` · ${bach > 3 ? "mehrere Bachquerungen" : "Bach wird gequert"} (ohne Brücke prüfen!)` : ""} · keine Fluss- oder Seequerung ohne Brücke – bleibt komplett in der Fläche`);
   } catch (er) { st("Querfeldein: " + (er.message || er)); }
   XC.busy = false;
 }
