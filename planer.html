@@ -108,9 +108,9 @@ details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
 <script>
 "use strict";
 // ============================================================ Grundeinstellungen
-const HOME = { lat: 50.9172, lon: 7.9367, name: "Oberholzklau" };   // Ortsmitte Oberholzklau (Freudenberg)
+const HOME = { lat: 50.9256, lon: 7.9339, name: "Oberholzklau" };   // Ortsmitte Oberholzklau (Freudenberg)
 const MAX_FROM_HOME = 50000;                                           // Startpunkt höchstens 50 km entfernt
-const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter", "https://overpass.private.coffee/api/interpreter"];
+const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter", "https://overpass.kumi.systems/api/interpreter", "https://overpass.private.coffee/api/interpreter"];
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -194,13 +194,19 @@ out geom qt;`;
 }
 async function overpass(q, onTick) {
   let last = "";
-  for (const ep of OVERPASS) {
-    try {
-      const r = await fetch(ep, { method: "POST", body: "data=" + encodeURIComponent(q), headers: { "Content-Type": "application/x-www-form-urlencoded" } });
-      if (r.ok) { onTick && onTick("Wegedaten werden gelesen …"); return await r.json(); }
-      last = `${new URL(ep).host}: HTTP ${r.status}`;
-    } catch (e) { last = `${new URL(ep).host}: ${e.message}`; }
-    onTick && onTick("Server ausgelastet, versuche anderen Overpass-Server …");
+  for (let round = 0; round < 3; round++) {
+    for (const ep of OVERPASS) {
+      const host = new URL(ep).host, ctl = new AbortController();
+      let tm = setTimeout(() => ctl.abort(), 30000);   // 30 s bis zur ersten Antwort, danach darf der Download dauern
+      try {
+        onTick && onTick(`Frage ${host} …`);
+        const r = await fetch(ep, { method: "POST", body: "data=" + encodeURIComponent(q), headers: { "Content-Type": "application/x-www-form-urlencoded" }, signal: ctl.signal });
+        clearTimeout(tm);
+        if (r.ok) { tm = setTimeout(() => ctl.abort(), 240000); onTick && onTick("Wegedaten werden geladen …"); const j = await r.json(); clearTimeout(tm); if (j.remark && /error|timed out/i.test(j.remark)) { last = host + ": " + j.remark; continue; } return j; }
+        last = `${host}: HTTP ${r.status}`;
+      } catch (e) { clearTimeout(tm); last = `${host}: ${e.name === "AbortError" ? "keine Antwort" : e.message}`; }
+    }
+    onTick && onTick(`Overpass-Server ausgelastet (${last}), neuer Versuch in ${10 * (round + 1)} s …`); await sleep(10000 * (round + 1));
   }
   throw new Error("OSM-Daten nicht ladbar (" + last + ")");
 }
@@ -209,8 +215,8 @@ async function loadOsm(lat, lon, r) {
   if (ST.data.has(key)) return ST.data.get(key);
   // vorhandene größere Abfrage um denselben Punkt weiterverwenden
   for (const [k, v] of ST.data) if (v.mode === ST.mode && v.r >= r && distLL(lat, lon, v.lat, v.lon) + r <= v.r) return v;
-  const t0 = Date.now(), tick = setInterval(() => status(`Lade Wege aus OpenStreetMap (Umkreis ${de(r / 1000)} km) … ${Math.round((Date.now() - t0) / 1000)} s`), 1000);
-  try { const j = await overpass(overpassQuery(ST.mode, lat, lon, r), status); const v = { mode: ST.mode, lat, lon, r, j }; ST.data.set(key, v); return v; }
+  let msg = ""; const t0 = Date.now(), tick = setInterval(() => status(`Lade Wege aus OpenStreetMap (Umkreis ${de(r / 1000)} km) · ${Math.round((Date.now() - t0) / 1000)} s · ${msg}`), 1000);
+  try { const j = await overpass(overpassQuery(ST.mode, lat, lon, r), (m) => { msg = m; }); const v = { mode: ST.mode, lat, lon, r, j }; ST.data.set(key, v); return v; }
   finally { clearInterval(tick); }
 }
 
