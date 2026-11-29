@@ -187,11 +187,11 @@ function syncOrientation() {
 
 // ---------------------------------------------------------------- GPX-Track (aus der App abgegriffen) & Führung
 let RT = null, NAV = null, navKey = "";
-function nearest(lat, lon, a, b) {   // nächster Punkt auf den Teilstücken a..b des Tracks
+function nearest(lat, lon, a, b, minD) {   // minD: nicht hinter diese Streckenmarke zurückfallen (Hin-und-zurück-Tracks)   // nächster Punkt auf den Teilstücken a..b des Tracks
   const k = Math.cos(lat * RAD) * 111320, ky = 110540, P = RT.pts; let best = null, bo = 1e18;
   for (let i = a; i < b; i++) {
     const p = P[i], q = P[i + 1], ax = (p[1] - lon) * k, ay = (p[0] - lat) * ky, dx = (q[1] - p[1]) * k, dy = (q[0] - p[0]) * ky, l2 = dx * dx + dy * dy;
-    const t = l2 ? clamp(-(ax * dx + ay * dy) / l2, 0, 1) : 0, x = ax + dx * t, y = ay + dy * t, o = x * x + y * y;
+    const lo = minD != null && RT.cum[i + 1] > RT.cum[i] ? clamp((minD - RT.cum[i]) / (RT.cum[i + 1] - RT.cum[i]), 0, 1) : 0, t = l2 ? clamp(-(ax * dx + ay * dy) / l2, lo, 1) : 0, x = ax + dx * t, y = ay + dy * t, o = x * x + y * y;
     if (o < bo) { bo = o; best = { i, t }; }
   }
   const p = P[best.i], q = P[best.i + 1], t = best.t;
@@ -225,7 +225,10 @@ function updateNav(g) {
   if (!RT) { NAV = null; return; }
   const key = g.lat.toFixed(6) + g.lon.toFixed(6); if (key === navKey) return; navKey = key;
   const n = RT.pts.length; let r = null;
-  if (NAV && NAV.off < 120) r = nearest(g.lat, g.lon, Math.max(0, NAV.i - 40), Math.min(n - 1, NAV.i + 160));   // erst in der Nähe der letzten Stelle suchen (Schleifen, Hin-und-zurück)
+  if (NAV && NAV.off < 120) {
+    r = nearest(g.lat, g.lon, NAV.i, Math.min(n - 1, NAV.i + 160), NAV.d - 5);   // zuerst vorwärts suchen
+    if (r.off > 30 && NAV.i > 0) { const k = nearest(g.lat, g.lon, Math.max(0, NAV.i - 40), NAV.i); if (k.off < r.off - 10) r = k; }
+  }   // erst in der Nähe der letzten Stelle suchen (Schleifen, Hin-und-zurück)
   if (!r || r.off > 60) { const f = nearest(g.lat, g.lon, 0, n - 1); if (!r || f.off < r.off - 15) r = f; }
   let j = r.i + 1; while (j < n - 1 && RT.cum[j] < r.d + 70) j++;
   r.ahead = bearing(g.lat, g.lon, RT.pts[j][0], RT.pts[j][1]);

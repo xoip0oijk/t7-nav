@@ -109,6 +109,18 @@ const check = (name, ok, info = "") => { results.push(`${ok ? "OK  " : "FAIL"} $
   check("iPhone SE: Reifendruck-Namen nicht abgeschnitten", await p.evaluate(() => [...document.querySelectorAll(".xpr .nm")].every((e) => e.scrollWidth <= e.clientWidth + 1)));
   await p.context().close();
 
+  // ---------- Hin-und-zurück-Track: Führung muss auf dem Rückweg weiterlaufen; Kurvenhinweis; Punkte überleben den Aufnahmestart
+  p = await mk(390, 844); await p.goto(url); await p.waitForTimeout(1200);
+  const ob = await p.evaluate(async () => {
+    const pts = []; for (let i = 0; i <= 200; i++) pts.push([50.9 + i * 0.0001, 7.9]); for (let i = 199; i >= 0; i--) pts.push([50.9 + i * 0.0001, 7.9]);
+    window.T7.setRoute({ name: "Hin und zurück", pts, wpts: [] }); let mono = true, last = -1;
+    for (let i = 0; i < pts.length; i += 2) { window.T7.update(JSON.stringify({ gps: { fix: true, lat: pts[i][0], lon: pts[i][1], acc: 5, alt: 600, spd: 15, brg: i <= 200 ? 0 : 180 } })); const d = window.T7X.state().NAV.d; if (d < last - 1) mono = false; last = d; }
+    const S = window.T7X.state(); return { mono, left: S.NAV.left, turns: S.RT.turns.length };
+  });
+  check("Hin-und-zurück: Führung läuft auf dem Rückweg weiter bis zum Ziel", ob.mono && ob.left < 30, JSON.stringify(ob));
+  check("Hin-und-zurück: Wendepunkt wird als Spitzkehre erkannt", ob.turns === 1, String(ob.turns));
+  check("hochkant (frisch): keine Skriptfehler", p.errs.length === 0, p.errs.join(" | "));
+  await p.context().close();
   await b.close(); srv.close();
   console.log(results.join("\n")); console.log(`\n${results.length - failed}/${results.length} Prüfungen bestanden · Bilder: ${OUT}`);
   process.exit(failed ? 1 : 0);
