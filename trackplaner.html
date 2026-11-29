@@ -1292,10 +1292,13 @@ async function xcBuild() {
     // Start: Kartenmitte, wenn in der Fläche, sonst die gute Zelle nahe dem Schwerpunkt
     const cell = (p) => [Math.floor((p[1] - w) * kx / C), Math.floor((n - p[0]) * ky / C)], okC = (i, j) => i >= 0 && j >= 0 && i < W && j < H && isFinite(cost[j * W + i]);
     const nearest = (i0, j0) => { for (let r = 0; r < Math.max(W, H); r++) for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) if ((Math.abs(di) === r || Math.abs(dj) === r) && okC(i0 + di, j0 + dj)) return [i0 + di, j0 + dj]; return null; };
+    { const lab = new Int32Array(N), sz = [0]; let best = 0;   // größtes zusammenhängendes Stück, das ohne verbotene Straßen-/Flussquerung erreichbar ist
+      for (let k0 = 0; k0 < N; k0++) { if (lab[k0] || !isFinite(cost[k0])) continue; const id = sz.length, q = [k0]; lab[k0] = id; let c = 0;
+        while (q.length) { const u = q.pop(), ui = u % W; c++; for (const v of [u - 1, u + 1, u - W, u + W, u - W - 1, u - W + 1, u + W - 1, u + W + 1]) if (v >= 0 && v < N && !lab[v] && isFinite(cost[v]) && Math.abs((v % W) - ui) <= 1) { lab[v] = id; q.push(v); } }
+        sz.push(c); if (c > sz[best] || !best) best = id; }
+      for (let k = 0; k < N; k++) if (lab[k] !== best) cost[k] = Infinity; }
     let c0 = ll(cv.clientWidth / 2, cv.clientHeight / 2); if (!xcInPoly(c0, poly)) { let a = 0, b = 0; for (const p of poly) { a += p[0]; b += p[1]; } c0 = [a / poly.length, b / poly.length]; }
     const S = nearest(...cell(c0)); if (!S) throw new Error("Kein Startpunkt in der Fläche gefunden");
-    { const reach = new Uint8Array(N), q = [S[1] * W + S[0]]; reach[q[0]] = 1; while (q.length) { const u = q.pop(), ui = u % W; for (const v of [u - 1, u + 1, u - W, u + W, u - W - 1, u - W + 1, u + W - 1, u + W + 1]) if (v >= 0 && v < N && !reach[v] && isFinite(cost[v]) && Math.abs((v % W) - ui) <= 1) { reach[v] = 1; q.push(v); } }
-      for (let k = 0; k < N; k++) if (!reach[k]) cost[k] = Infinity; }   // nur der Teil der Fläche, der ohne verbotene Straßenquerung erreichbar ist
     // Wegpunkte: rund um den Start auf interessanten Zellen, Ring-Radius aus der Wunschlänge
     const Lm = km * 1000, R = Math.min(Lm / (2 * Math.PI) / 1.25 / C, Math.max(W, H)), nW = Math.max(3, Math.min(8, Math.round(km / 2.5) + 2)), wps = [S];
     for (let q = 0; q < nW; q++) { const ang = q / nW * 2 * Math.PI, ci = S[0] + R * Math.cos(ang), cj = S[1] + R * Math.sin(ang), rs = Math.max(6, R * .45); let best = null, bs = -1;
