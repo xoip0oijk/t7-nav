@@ -1269,7 +1269,7 @@ async function xcBuild() {
       for (const l of v.ways) { const id = l[0] + "" + l[l.length - 1]; if (seen.has(id)) continue; seen.add(id); line(l, /^(track|path)$/.test(l.k) ? 1 : 2, (k) => { way[k] = 2; }); if (l.br === "bridge" || l.br === "ford") line(l, 1, (k) => { bridge[k] = 1; }); }
       for (const l of v.rivers) { const id = "w" + l[0] + "" + l[l.length - 1]; if (seen.has(id)) continue; seen.add(id); const big = /^(river|canal)$/.test(l.k); line(l, big ? 2 : 1, (k) => { river[k] = Math.max(river[k], big ? 2 : 1); }); } }
     // Wasser: Flüsse, Kanäle und Wasserflächen sind nur auf Brücken/Furten oder Wegen über das Wasser passierbar, Bäche nur im Notfall
-    for (let k = 0; k < N; k++) { if (river[k] === 2 || (block[k] === 2)) { if (bridge[k] || way[k] === 2) { block[k] = 0; } else block[k] = 1; } }
+    for (let k = 0; k < N; k++) { if (river[k] === 2 || (block[k] === 2)) { if (bridge[k]) { block[k] = 0; } else block[k] = 1; } }   // nur echte Brücken/Furten (OSM brunnel), nicht Straßen am Ufer
     // Kosten je Zelle: steile Hänge und Wald gut, Wege meiden, Gebäude/Wasser/Klippen/außerhalb gesperrt
     { const ins2 = inside.slice(); for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const k = j * W + i; if (ins2[k] && (i === 0 || j === 0 || i === W - 1 || j === H - 1 || !ins2[k - 1] || !ins2[k + 1] || !ins2[k - W] || !ins2[k + W])) inside[k] = 0; } }   // 1 Zelle Abstand zum Rand
     const cost = new Float32Array(N), interest = new Float32Array(N); let nOk = 0;
@@ -1308,8 +1308,10 @@ async function xcBuild() {
     if (cells.length < 10) throw new Error("Keine zusammenhängende Linie möglich – Fläche größer zeichnen");
     // in Koordinaten, glätten (Douglas-Peucker ~ 1 Zelle), Höhen dazu
     let pts = cells.map((k) => { const i = k % W, j = (k - i) / W, p = LL(i, j); return [+p[0].toFixed(6), +p[1].toFixed(6), Math.round(ele[k])]; });
+    const clear = (i0, i1) => { const a = cells[i0], b = cells[i1], ax = a % W, ay = (a - ax) / W, bx = b % W, by = (b - bx) / W, n2 = Math.ceil(Math.hypot(bx - ax, by - ay) * 3) + 1;
+      for (let t = 0; t <= n2; t++) { const x = Math.round(ax + (bx - ax) * t / n2), y = Math.round(ay + (by - ay) * t / n2), k = y * W + x; if (!isFinite(cost[k]) || (river[k] === 1 && !bridge[k] && !cells.slice(Math.min(i0, i1), Math.max(i0, i1) + 1).includes(k))) return false; } return true; };
     const dp = (a, tol) => { if (a.length < 3) return a; const keep = new Uint8Array(a.length); keep[0] = keep[a.length - 1] = 1; const st3 = [[0, a.length - 1]];
-      while (st3.length) { const [i0, i1] = st3.pop(); let md = 0, mi = -1; for (let i = i0 + 1; i < i1; i++) { const d = segDist(a[i], a[i0], a[i1]); if (d > md) { md = d; mi = i; } } if (md > tol) { keep[mi] = 1; st3.push([i0, mi], [mi, i1]); } }
+      while (st3.length) { const [i0, i1] = st3.pop(); let md = 0, mi = -1; for (let i = i0 + 1; i < i1; i++) { const d = segDist(a[i], a[i0], a[i1]); if (d > md) { md = d; mi = i; } } if (mi >= 0 && (md > tol || !clear(i0, i1))) { keep[mi] = 1; st3.push([i0, mi], [mi, i1]); } }
       return a.filter((_, i) => keep[i]); };
     pts = dp(pts, C * .8);
     let L = 0, wald = 0, steil = 0, onWay = 0, bach = 0; for (const k of cells) if (river[k] === 1 && !bridge[k]) bach++; XC.last = { cells, river, bridge, block, W }; for (let q = 1; q < cells.length; q++) { const k = cells[q], a = cells[q - 1], d = (Math.abs(k - a) === 1 || Math.abs(k - a) === W) ? C : C * 1.414; L += d; if (forest[k] > .5) wald += d; if (interest[k] > .4) steil += d; if (way[k] === 2) onWay += d; }
