@@ -546,7 +546,7 @@ function renderResults() {
         <div><b>${de(pct("forst"))} %</b>Forstautobahn</div>
         <div><b>${de(rd)} %</b>Straße/Asphalt</div>
         <div><b>${de(rt.inS * 100)} %</b>im Ort</div>
-        <div><b>${de(rt.rep * 100)} %</b>doppelt</div>
+        <div><b>${ST.mode === "mtb" ? de(pct("trail")) + " %" : de(rt.rep * 100) + " %"}</b>${ST.mode === "mtb" ? "rauer Weg" : "doppelt"}</div>
       </div>
       ${i === ST.sel ? `<div class="acts"><button data-a="gpx">GPX laden</button><button data-a="t7">In T7 Nav speichern</button></div>` : ""}
     </div>`;
