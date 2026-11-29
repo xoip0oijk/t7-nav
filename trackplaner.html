@@ -1105,6 +1105,9 @@ function frame() {
       if (L.lbl) { const t2 = tile(L.lbl(z, xx, ty)); if (t2.ok) g.drawImage(t2.img, tx * 256 - ox, ty * 256 - oy, 256, 256); } } }
   if (E.single && E.z >= 13) drawSingles(g, w, h);
   if (E.mtb && E.z >= 10) drawMtbW(g, w, h);
+  if ((E.mtb && E.z < 10) || (E.single && E.z < 13 && !(E.mtb && E.z >= 10))) {   // zu weit herausgezoomt: sagen, warum keine Trails kommen
+    const t = E.z < 10 ? "🔍 Näher heranzoomen, dann erscheinen die Trails" : "🔍 Für Singletracks noch näher heranzoomen";
+    g.save(); g.font = "800 13px Inter, sans-serif"; g.textAlign = "center"; const tw = g.measureText(t).width; g.fillStyle = "rgba(0,0,0,.75)"; g.fillRect(w / 2 - tw / 2 - 10, 58, tw + 20, 26); g.fillStyle = "#fff"; g.fillText(t, w / 2, 76); g.restore(); }
   sbDrawW(g);
   if (E.pts.length > 1) { g.lineJoin = "round"; g.lineCap = "round"; g.beginPath(); E.pts.forEach((p, i) => { const [x, y] = scr(p); i ? g.lineTo(x, y) : g.moveTo(x, y); });
     g.strokeStyle = "#fff"; g.lineWidth = 7; g.stroke(); g.strokeStyle = "#e5482f"; g.lineWidth = 3.5; g.stroke(); }
@@ -1125,7 +1128,7 @@ function frame() {
 }
 // Start: letzten Stand wiederherstellen, sonst Mitteleuropa
 try { const s = JSON.parse(localStorage.getItem("t7gpxed") || "null"); if (s) { Object.assign(E, { mtb: s.mtb !== false, single: s.single !== false, mode: /^(road|single)$/.test(s.mode) ? s.mode : "offroad", snap: s.snap !== false, obst: s.obst !== false, pts: s.pts || [], wpts: s.wpts || [], name: s.name || "Neuer Track", layer: LAYERS[s.layer] ? s.layer : "hyb", z: s.z || 6 }); const c = s.c || [50.3, 9.5]; E.cx = X(c[1], E.z); E.cy = Y(c[0], E.z); } } catch (e) {}
-if (!E.cx) { E.cx = X(9.5, E.z); E.cy = Y(50.3, E.z); }
+if (!E.cx) { const h = SB_HOME || [50.3, 9.5]; E.z = SB_HOME ? 13 : 6; E.cx = X(h[1], E.z); E.cy = Y(h[0], E.z); }   // erster Start: Heimatgebiet, nah genug für Trails
 ui(); requestAnimationFrame(frame);
 </script>
 </body>
