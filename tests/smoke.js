@@ -21,7 +21,7 @@ const check = (name, ok, info = "") => { results.push(`${ok ? "OK  " : "FAIL"} $
   let p = await mk(1180, 720); await p.goto(url + "?phone=0"); await p.waitForTimeout(1200);
   check("quer: App startet ohne Skriptfehler", p.errs.length === 0, p.errs.join(" | "));
   check("quer: Design wie die APK ist Standard", await p.evaluate(() => !document.getElementById("app").classList.contains("x-rally")));
-  check("quer: Knöpfe Enduro/Tools in der Statuszeile", (await p.locator(".xpill").count()) === 2);
+  check("quer: Knöpfe Enduro/Tools/Gruppe in der Statuszeile", (await p.locator(".xpill").count()) === 3 && (await p.locator("#t7gPill").count()) === 1);
   check("quer: Statuszeile läuft nicht über", await p.evaluate(() => { const s = document.querySelector(".status"); return s.scrollWidth <= s.clientWidth + 1; }));
   await p.evaluate(() => window.T7webSim(50.9172, 7.9415, 23, 80)); await p.waitForTimeout(1500);
   await p.screenshot({ path: path.join(OUT, "quer-home.png") });

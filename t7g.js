@@ -1,0 +1,694 @@
+// =============================================================================================
+//  T7 Nav – Gruppenfahrt (t7g): Mitfahrer sehen sich gegenseitig, Warnung wenn jemand zurückfällt,
+//  Schnellnachrichten, Treffpunkt, Hilfe-Ruf – und der Mark-Spaß (abschaltbar).
+//  Beitritt über einen Link (WhatsApp). Standorte laufen verschlüsselt (AES-GCM, Schlüssel nur im Link)
+//  über zwei öffentliche, kostenlose MQTT-Server – kein Konto, kein eigener Server nötig.
+//  Eigenständig: hängt sich nur an window.T7.update (GPS). app.js / web-bridge.js bleiben unverändert.
+// =============================================================================================
+(() => {
+"use strict";
+const $ = (id) => document.getElementById(id);
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+const de = (v, d = 0) => Number(v).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d });
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const RAD = Math.PI / 180, R6 = 6371000;
+const distM = (a, b, c, d) => { const dLa = (c - a) * RAD, dLo = (d - b) * RAD, h = Math.sin(dLa / 2) ** 2 + Math.cos(a * RAD) * Math.cos(c * RAD) * Math.sin(dLo / 2) ** 2; return 2 * R6 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h)); };
+const bearing = (a, b, c, d) => { const y = Math.sin((d - b) * RAD) * Math.cos(c * RAD), x = Math.cos(a * RAD) * Math.sin(c * RAD) - Math.sin(a * RAD) * Math.cos(c * RAD) * Math.cos((d - b) * RAD); return (Math.atan2(y, x) / RAD + 360) % 360; };
+const fmtDist = (m) => m < 950 ? de(Math.round(m / 10) * 10) + " m" : de(m / 1000, m < 9950 ? 1 : 0) + " km";
+const sayDist = (m) => m < 950 ? `${Math.round(m / 50) * 50} Meter` : `${de(m / 1000, 1)} Kilometer`;
+const ago = (ms) => ms < 15000 ? "jetzt" : ms < 60000 ? `vor ${Math.round(ms / 1000)} s` : ms < 3600e3 ? `vor ${Math.round(ms / 60000)} min` : "vor über 1 h";
+const angDiff = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
+const WIND = ["N", "NO", "O", "SO", "S", "SW", "W", "NW"];
+const rnd = (n) => { const a = crypto.getRandomValues(new Uint8Array(n)), c = "abcdefghijkmnpqrstuvwxyz23456789"; return Array.from(a, (x) => c[x % c.length]).join(""); };
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const APK = !!window.Android && !window.T7WEB;
+const Q = new URLSearchParams(location.search);
+const SOLO = !!window.T7G_STANDALONE;   // eigenständige Seite (supermoto.html): eigenes GPS, eigene Karte
+const PAGES = "https://xoip0oijk.github.io/t7-nav/" + (SOLO ? "supermoto.html" : "");
+const BROKERS = Q.get("gbroker") ? Q.get("gbroker").split(",") : ["wss://broker.emqx.io:8084/mqtt", "wss://broker.hivemq.com:8884/mqtt"];
+const PFX = "t7nav1/";
+const COLORS = ["#1474ff", "#e5484d", "#12a150", "#f5a524", "#9b51e0", "#00a3bf", "#e8590c", "#d6409f", "#5f6b7a", "#7cb305"];
+
+// ---------------------------------------------------------------- Einstellungen & Zustand
+const ME = Object.assign({ uid: "", name: "" }, LS.get("t7g_me", {}));
+if (!ME.uid) { ME.uid = rnd(10); LS.set("t7g_me", ME); }
+const CFG = Object.assign({ gap: 800, voice: true, sound: true, mark: true, markName: "Mark" }, LS.get("t7g_cfg", {}));
+const saveCfg = () => LS.set("t7g_cfg", CFG);
+let GRP = LS.get("t7g_grp", null);   // { id, key, title, t0 }
+const S = { members: new Map(), my: null, conns: [], meet: null, demo: null, view: null, sheet: null, seen: new Set(), lastPub: 0, hist: [], log: [], me: { out: false }, key: null, joke: { last: 0, turn: 0, next: 0 }, groupOk: true, outCount: 0 };
+const colorOf = (uid) => { let h = 0; for (const c of uid) h = (h * 31 + c.charCodeAt(0)) >>> 0; return COLORS[h % COLORS.length]; };
+const initials = (n) => (String(n || "?").trim().split(/\s+/).map((w) => w[0]).join("").slice(0, 2) || "?").toUpperCase();
+
+// ---------------------------------------------------------------- Verschlüsselung (Schlüssel steckt nur im Einladungslink)
+const b64u = {
+  enc(b) { let s = ""; new Uint8Array(b).forEach((x) => (s += String.fromCharCode(x))); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); },
+  dec(s) { s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; return Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); },
+};
+const TE = new TextEncoder(), TD = new TextDecoder();
+async function loadKey() {
+  S.key = null;
+  if (!GRP || !GRP.key || !window.crypto || !crypto.subtle) return;
+  try { S.key = await crypto.subtle.importKey("raw", b64u.dec(GRP.key), "AES-GCM", false, ["encrypt", "decrypt"]); } catch (e) { console.warn("t7g key", e); }
+}
+async function seal(o) {
+  const txt = JSON.stringify(o);
+  if (!S.key) return "P" + txt;
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, S.key, TE.encode(txt)));
+  const all = new Uint8Array(12 + ct.length); all.set(iv); all.set(ct, 12);
+  return "E" + b64u.enc(all);
+}
+async function unseal(s) {
+  try {
+    if (s[0] === "P") return JSON.parse(s.slice(1));
+    if (s[0] === "E" && S.key) { const b = b64u.dec(s.slice(1)); return JSON.parse(TD.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.slice(0, 12) }, S.key, b.slice(12)))); }
+  } catch {}
+  return null;
+}
+
+// ---------------------------------------------------------------- Kleiner MQTT-Client (3.1.1 über WebSocket, QoS 0)
+const u16 = (n) => [(n >> 8) & 255, n & 255];
+const mstr = (s) => { const b = TE.encode(s); return [...u16(b.length), ...b]; };
+function pkt(h, body) { const len = []; let n = body.length; do { let d = n % 128; n = Math.floor(n / 128); if (n) d |= 128; len.push(d); } while (n); return new Uint8Array([h, ...len, ...body]); }
+class Mqtt {
+  constructor(url, onMsg, onState) { Object.assign(this, { url, onMsg, onState, subs: [], up: false, fails: 0, pid: 1, closed: false, cid: "t7n" + rnd(12) }); this.connect(); }
+  connect() {
+    if (this.closed) return;
+    let ws; try { ws = new WebSocket(this.url, ["mqtt"]); } catch { this.retry(); return; }
+    ws.binaryType = "arraybuffer"; this.ws = ws; this.buf = new Uint8Array(0); this.up = false;
+    ws.onopen = () => ws.send(pkt(0x10, [...mstr("MQTT"), 4, 0x02, ...u16(40), ...mstr(this.cid)]));
+    ws.onmessage = (e) => { if (typeof e.data !== "string") this.feed(new Uint8Array(e.data)); };
+    ws.onclose = ws.onerror = () => { if (this.ws !== ws) return; this.ws = null; this.up = false; clearInterval(this.ping); this.onState(); this.retry(); };
+  }
+  retry() { if (this.closed) return; clearTimeout(this.rt); this.rt = setTimeout(() => this.connect(), Math.min(30000, 2000 * (1 + this.fails++))); }
+  feed(chunk) {
+    const nb = new Uint8Array(this.buf.length + chunk.length); nb.set(this.buf); nb.set(chunk, this.buf.length); this.buf = nb;
+    for (;;) {
+      const b = this.buf; if (b.length < 2) return;
+      let mul = 1, len = 0, i = 1, x;
+      do { if (i >= b.length) return; x = b[i++]; len += (x & 127) * mul; mul *= 128; } while (x & 128);
+      if (b.length < i + len) return;
+      const type = b[0] >> 4, flags = b[0] & 15, body = b.slice(i, i + len); this.buf = b.slice(i + len);
+      this.handle(type, flags, body);
+    }
+  }
+  handle(type, flags, body) {
+    if (type === 2) {
+      if (body[1] !== 0) { try { this.ws.close(); } catch {} return; }
+      this.up = true; this.fails = 0; this.subs.forEach((t) => this.sendSub(t));
+      clearInterval(this.ping); this.ping = setInterval(() => this.raw(new Uint8Array([0xC0, 0])), 25000);
+      this.onState(true);
+    } else if (type === 3) {
+      const tl = (body[0] << 8) | body[1], topic = TD.decode(body.subarray(2, 2 + tl)); let p = 2 + tl;
+      if ((flags >> 1) & 3) p += 2;
+      this.onMsg(topic, TD.decode(body.subarray(p)), !!(flags & 1));
+    }
+  }
+  sub(t) { this.subs.push(t); if (this.up) this.sendSub(t); }
+  sendSub(t) { this.pid = (this.pid % 65000) + 1; this.raw(pkt(0x82, [...u16(this.pid), ...mstr(t), 0])); }
+  pub(topic, payload, retain) { if (!this.up) return false; this.raw(pkt(0x30 | (retain ? 1 : 0), [...mstr(topic), ...TE.encode(payload)])); return true; }
+  raw(b) { try { if (this.ws && this.ws.readyState === 1) this.ws.send(b); } catch {} }
+  close() { this.closed = true; clearTimeout(this.rt); clearInterval(this.ping); try { if (this.ws) { this.ws.send(new Uint8Array([0xE0, 0])); this.ws.close(); } } catch {} this.ws = null; this.up = false; }
+}
+const online = () => S.demo ? true : S.conns.some((c) => c.up);
+function connect() {
+  disconnect();
+  if (!GRP || GRP.demo) return;
+  const base = PFX + GRP.id + "/";
+  S.conns = BROKERS.map((u) => { const c = new Mqtt(u, onMqtt, (fresh) => { if (fresh) { S.lastPub = 0; publishPos(true); if (S.meetMine) pubRaw("m", S.meetMine, true); if (S.routeMine) pubRaw("r", S.routeMine, true); } render(); }); c.sub(base + "#"); return c; });
+}
+function disconnect() { S.conns.forEach((c) => c.close()); S.conns = []; }
+async function pubRaw(sub, obj, retain) {
+  if (!GRP || GRP.demo) return;
+  const topic = PFX + GRP.id + "/" + sub, payload = obj == null ? "" : await seal(obj);
+  S.conns.forEach((c) => c.pub(topic, payload, retain));
+}
+async function onMqtt(topic, payload, retained) {
+  if (!GRP || !topic.startsWith(PFX + GRP.id + "/")) return;
+  const rest = topic.slice(PFX.length + GRP.id.length + 1);
+  if (rest.startsWith("p/")) {
+    const uid = rest.slice(2); if (uid === ME.uid) return;
+    if (!payload) { const m = S.members.get(uid); if (m) { S.members.delete(uid); } render(); return; }
+    const o = await unseal(payload); if (o && o.u === uid) onPos(o, retained);
+  } else if (rest === "e") {
+    const o = await unseal(payload); if (o) onEvent(o);
+  } else if (rest === "r") {
+    if (!payload) return;
+    const o = await unseal(payload); if (o && Array.isArray(o.pts) && (!S.route || o.t > S.route.t)) { const neu = !S.route || S.route.t !== o.t; S.route = o; if (neu && o.u !== ME.uid) { note("info", `Route „${o.name || "ohne Namen"}“ geladen`, `geteilt von ${o.n || "der Gruppe"}`); } if (window.T7G_onRoute) try { window.T7G_onRoute(o); } catch (e) { console.warn(e); } }
+  } else if (rest === "m") {
+    if (!payload) { if (S.meet) { S.meet = null; note("info", "Treffpunkt aufgehoben", ""); } render(); return; }
+    const o = await unseal(payload); if (o && (!S.meet || o.t > S.meet.t)) { const neu = !S.meet || S.meet.t !== o.t; S.meet = o; if (neu && !retained && o.u !== ME.uid) note("info", `${o.n}: Treffpunkt gesetzt`, distTo(o.la, o.lo)); render(); }
+  }
+}
+
+// ---------------------------------------------------------------- Mitfahrer
+function onPos(o, retained) {
+  const now = Date.now();
+  if (retained && now - o.t > 6 * 3600e3) return;   // uralter Eintrag von einer früheren Fahrt
+  let m = S.members.get(o.u);
+  if (!m) {
+    m = { uid: o.u, t: 0, out: false, stopT: 0, stopAl: false, staleAl: false, active: false };
+    S.members.set(o.u, m);
+    if (!retained) { if (!S.demo) note("info", `${o.n} fährt jetzt mit`, ""); if (isMark(o.n)) jokeLater("join", S.demo ? 30000 : 3500, o.n); }
+  }
+  if (o.t <= m.t) return;   // schon über den anderen Server bekommen
+  Object.assign(m, { n: String(o.n || "?").slice(0, 24), la: o.la, lo: o.lo, s: o.s ?? 0, b: o.b, a: o.a, t: o.t, rx: retained ? Math.min(now, o.t) : now });
+  if (S.view === "panel") renderPanel();
+}
+function onEvent(o) {
+  const id = o.u + ":" + o.id; if (S.seen.has(id)) return; S.seen.add(id);
+  if (o.u === ME.uid || Date.now() - o.t > 5 * 60e3) return;
+  if (o.k === "bye") { const m = S.members.get(o.u); S.members.delete(o.u); note("info", `${o.n} hat die Gruppe verlassen`, ""); render(); return; }
+  if (o.k === "lag") {   // der Zurückgefallene meldet sich selbst bei allen
+    const m = S.members.get(o.u), now = Date.now();
+    if (m && m.out && now - (m.lastT || 0) < 90000) return;   // haben wir selbst schon gemeldet
+    if (m) { m.out = true; m.lastD = o.d; m.lastT = now; m.where = "hinten"; m.gapD = o.d; }
+    alarm("alarm", `${o.n} meldet: fällt zurück`, `${fmtDist(o.d || 0)} hinter der Gruppe` + (o.la != null && S.my ? ` · ${distTo(o.la, o.lo)}` : ""), `${o.n} fällt zurück. ${sayDist(o.d || 0)}.`);
+    if (isMark(o.n)) jokeLater("behind", 7000, o.n);
+    return;
+  }
+  const q = QUICK.find((x) => x.k === o.k); if (!q) return;
+  const sub = o.la != null ? distTo(o.la, o.lo) : "";
+  if (o.k === "help") alarm("alarm", `🆘 ${o.n} braucht Hilfe`, sub || "Standort unbekannt", `${o.n} braucht Hilfe! ${o.la != null ? sayDist(myDist(o.la, o.lo)) + " entfernt." : ""}`, { la: o.la, lo: o.lo, n: o.n, sticky: true });
+  else alarm(q.lvl || "msg", `${q.i} ${o.n}: ${q.t}`, sub, `${o.n}: ${q.say || q.t}`);
+}
+function myDist(la, lo) { return S.my ? distM(S.my.la, S.my.lo, la, lo) : NaN; }
+function distTo(la, lo) {
+  if (!S.my || la == null) return "";
+  const d = distM(S.my.la, S.my.lo, la, lo), b = bearing(S.my.la, S.my.lo, la, lo);
+  return `${fmtDist(d)} Richtung ${WIND[Math.round(b / 45) % 8]}`;
+}
+
+// ---------------------------------------------------------------- GPS (aus der App abgegriffen)
+function onGps(g) {
+  if (!g || g.lat == null || !g.fix) return;
+  if (S.demo && !g.t7g) return;   // im Demo fährt „du“ mit
+  if (S.demo && SOLO && window.T7G_onGps) try { window.T7G_onGps(g); } catch {}
+  const t = Date.now();
+  S.my = { la: g.lat, lo: g.lon, s: g.spd || 0, b: g.brg, a: g.acc, t };
+  if ((g.spd || 0) > 12 && g.brg != null) { S.hist.push([t, g.brg]); while (S.hist.length && t - S.hist[0][0] > 30000) S.hist.shift(); checkTurn(); }
+  if (GRP) publishPos();
+}
+function publishPos(force) {
+  if (!GRP || !S.my || GRP.demo) return;
+  const now = Date.now(), moving = S.my.s > 5;
+  if (!force && now - S.lastPub < (moving ? 4000 : 15000)) return;
+  S.lastPub = now;
+  pubRaw("p/" + ME.uid, { u: ME.uid, n: ME.name || "Fahrer", la: +S.my.la.toFixed(6), lo: +S.my.lo.toFixed(6), s: Math.round(S.my.s), b: S.my.b != null ? Math.round(S.my.b) : null, a: S.my.a != null ? Math.round(S.my.a) : null, t: now }, true);
+}
+function soloGps() {
+  if (!navigator.geolocation) { note("warn", "Kein GPS in diesem Browser", ""); return; }
+  let last = null;
+  navigator.geolocation.watchPosition((p) => {
+    const c = p.coords; let spd = c.speed != null && c.speed >= 0 ? c.speed * 3.6 : null, brg = c.heading != null && !isNaN(c.heading) ? c.heading : null;
+    if (last && (spd == null || brg == null)) { const d = distM(last.la, last.lo, c.latitude, c.longitude), dt = (p.timestamp - last.t) / 1000; if (dt > 0 && spd == null) spd = d / dt * 3.6; if (brg == null && d > 5) brg = bearing(last.la, last.lo, c.latitude, c.longitude); }
+    last = { la: c.latitude, lo: c.longitude, t: p.timestamp };
+    const g = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, alt: c.altitude, spd: spd || 0, brg, fix: true };
+    S.gps = g; onGps(g); if (!S.demo && window.T7G_onGps) try { window.T7G_onGps(g); } catch {}
+  }, (e) => { if (e.code === 1) note("alarm", "GPS nicht erlaubt", IOS ? "Einstellungen → Datenschutz → Ortungsdienste → Safari-Websites: „Beim Verwenden“" : "In den Browser-Einstellungen den Standort für diese Seite erlauben"); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+}
+function shareRoute(rt) {   // Route an die Gruppe (bleibt am Server liegen, Neue bekommen sie sofort)
+  if (!rt || !rt.pts || rt.pts.length < 2) return;
+  let pts = rt.pts; if (pts.length > 1500) { const st = pts.length / 1500; pts = Array.from({ length: 1500 }, (_, i) => pts[Math.min(rt.pts.length - 1, Math.round(i * st))]); pts.push(rt.pts[rt.pts.length - 1]); }
+  S.route = S.routeMine = { u: ME.uid, n: ME.name || "Fahrer", name: String(rt.name || "Route").slice(0, 60), pts: pts.map((p) => [+(+p[0]).toFixed(5), +(+p[1]).toFixed(5)]), t: Date.now() };
+  pubRaw("r", S.routeMine, true);
+}
+function hookApp() {
+  const t7 = window.T7; if (!t7 || t7.__g) return !!t7;
+  const up = t7.update; t7.__g = true;
+  t7.update = function (json) { try { const j = typeof json === "string" ? JSON.parse(json) : json; if (j && j.gps) onGps(j.gps); } catch (e) { console.warn("t7g", e); } return up.apply(this, arguments); };
+  return true;
+}
+
+// ---------------------------------------------------------------- Auswertung: Wer fällt zurück, wer steht, wer ist weg
+function analyze() {
+  if (!GRP) return;
+  const now = Date.now(), gap = CFG.gap, act = [];
+  if (S.my && now - S.my.t < 30000) act.push({ uid: ME.uid, n: ME.name || "Du", la: S.my.la, lo: S.my.lo, s: S.my.s, b: S.my.b, me: true });
+  for (const m of S.members.values()) {
+    const age = now - m.rx;
+    if (age < 30000) { m.active = true; m.staleAl = false; }
+    if (m.active && age > 75000 && age < 30 * 60e3 && !m.staleAl) { m.staleAl = true; note("warn", `Kein Signal von ${m.n}`, `seit über 1 Minute – Funkloch oder Handy gesperrt. Zuletzt ${distTo(m.la, m.lo) || "unbekannt"}`, `Kein Signal von ${m.n}.`); }
+    if (age < 90000) act.push(m);
+  }
+  S.act = act;
+  if (act.length < 2) { S.groupOk = true; S.outCount = 0; return; }
+  // Gruppen bilden: wer näher als „gap“ an irgendwem ist, gehört dazu (Kette)
+  const n = act.length, lab = new Array(n).fill(-1), D = [];
+  for (let i = 0; i < n; i++) { D[i] = []; for (let j = 0; j < n; j++) D[i][j] = i === j ? 0 : distM(act[i].la, act[i].lo, act[j].la, act[j].lo); }
+  let c = 0;
+  for (let i = 0; i < n; i++) { if (lab[i] >= 0) continue; const st = [i]; lab[i] = c; while (st.length) { const k = st.pop(); for (let j = 0; j < n; j++) if (lab[j] < 0 && D[k][j] < gap) { lab[j] = c; st.push(j); } } c++; }
+  // Fahrtrichtung der Gruppe (Mittel der Kurse aller, die fahren)
+  let vx = 0, vy = 0; act.forEach((a) => { if (a.s > 8 && a.b != null) { vx += Math.sin(a.b * RAD); vy += Math.cos(a.b * RAD); } });
+  const dir = Math.hypot(vx, vy) > 0.3 ? { x: vx / Math.hypot(vx, vy), y: vy / Math.hypot(vx, vy) } : null;
+  const k = Math.cos(act[0].la * RAD) * 111320, ky = 110540;
+  const cl = Array.from({ length: c }, (_, ci) => { const idx = lab.map((l, i) => (l === ci ? i : -1)).filter((i) => i >= 0); const cx = idx.reduce((s, i) => s + act[i].lo, 0) / idx.length, cy = idx.reduce((s, i) => s + act[i].la, 0) / idx.length; return { ci, idx, cx, cy, front: dir ? (cx * k * dir.x + cy * ky * dir.y) : 0, me: idx.some((i) => act[i].me) }; });
+  cl.sort((a, b) => b.idx.length - a.idx.length || b.front - a.front || (b.me - a.me));
+  const main = cl[0];
+  let outs = 0;
+  act.forEach((a, i) => {
+    const st = a.me ? S.me : a;
+    const inMain = lab[i] === main.ci;
+    let dmin = Infinity; main.idx.forEach((j) => { if (j !== i) dmin = Math.min(dmin, D[i][j]); });
+    a.gapD = inMain ? 0 : dmin;
+    if (!inMain) {
+      outs++;
+      const along = dir ? ((a.lo - main.cx) * k * dir.x + (a.la - main.cy) * ky * dir.y) : 0;
+      const where = !dir ? "weg" : along < 0 ? "hinten" : "vorn";
+      a.where = where;
+      if (!st.out || dmin - st.lastD > 1000 || now - st.lastT > 5 * 60e3) {
+        const first = !st.out; st.out = true; st.lastD = dmin; st.lastT = now;
+        if (a.me && where !== "vorn" && GRP && !GRP.demo) { const o = { u: ME.uid, n: ME.name || "Fahrer", k: "lag", d: Math.round(dmin), id: rnd(6), t: now, la: +S.my.la.toFixed(5), lo: +S.my.lo.toFixed(5) }; S.seen.add(o.u + ":" + o.id); pubRaw("e", o, false); }
+        if (a.me) alarm("alarm", where === "vorn" ? "Du bist vorausgefahren" : "Du fällst zurück", where === "vorn" ? `${fmtDist(dmin)} vor der Gruppe – kurz warten?` : `Die Gruppe ist ${fmtDist(dmin)} entfernt – alle wurden benachrichtigt`, where === "vorn" ? `Du bist ${sayDist(dmin)} vor der Gruppe.` : `Achtung, du fällst zurück. Die Gruppe ist ${sayDist(dmin)} entfernt. Die anderen wissen Bescheid.`);
+        else {
+          const t = where === "hinten" ? `${a.n} fällt zurück` : where === "vorn" ? `${a.n} ist vorausgefahren` : `${a.n} ist abgehängt`;
+          const s = where === "hinten" ? `${fmtDist(dmin)} hinter der Gruppe` : where === "vorn" ? `${fmtDist(dmin)} vor der Gruppe` : `${fmtDist(dmin)} von der Gruppe entfernt`;
+          alarm("alarm", t, s + (S.my ? ` · ${distTo(a.la, a.lo)}` : ""), `${t}. ${sayDist(dmin)}.`);
+          if (first && where === "hinten" && isMark(a.n)) jokeLater("behind", 7000, a.n);
+        }
+      }
+    } else if (st.out && dmin < gap * 0.8) {
+      st.out = false;
+      note("ok", a.me ? "Du bist wieder bei der Gruppe" : `${a.n} ist wieder bei der Gruppe`, "", a.me ? "" : `${a.n} ist wieder dran.`);
+    }
+    // steht jemand lange, während die anderen fahren?
+    if (!a.me) {
+      if (a.s < 3) { if (!a.stopT) a.stopT = now; } else if (a.s > 8) { a.stopT = 0; a.stopAl = false; }
+      const othersMoving = act.filter((b) => b !== a && b.s > 15).length >= Math.max(1, Math.ceil((n - 1) / 2));
+      if (a.stopT && now - a.stopT > 120000 && othersMoving && !a.stopAl) { a.stopAl = true; note("warn", `${a.n} steht seit 2 Minuten`, "Panne? Kurz nachfragen. " + distTo(a.la, a.lo), `${a.n} steht seit zwei Minuten.`); }
+    }
+  });
+  S.outCount = outs; S.groupOk = outs === 0;
+}
+
+// ---------------------------------------------------------------- Hinweise: Banner, Ton, Sprache, Vibration
+const QUICK = [
+  { k: "stop", i: "✋", t: "Pause, bitte anhalten", say: "Pause, bitte anhalten" },
+  { k: "fuel", i: "⛽", t: "Muss tanken" },
+  { k: "wait", i: "⏳", t: "Wartet auf mich" },
+  { k: "photo", i: "📷", t: "Fotostopp" },
+  { k: "ok", i: "👍", t: "Alles okay, weiter", lvl: "info" },
+  { k: "help", i: "🆘", t: "Panne – brauche Hilfe", lvl: "alarm" },
+];
+let banQ = [], banCur = null, banH = 0, actx = null;
+function note(lvl, title, sub, say) { alarm(lvl, title, sub, say); }
+function alarm(lvl, title, sub, say, extra) {
+  S.log.unshift({ lvl, title, sub, t: Date.now() }); if (S.log.length > 30) S.log.pop();
+  banQ.push({ lvl, title, sub, extra });
+  if (lvl !== "info" && lvl !== "ok") beep(lvl);
+  if (lvl === "alarm") try { navigator.vibrate && navigator.vibrate([300, 120, 300, 120, 300]); } catch {}
+  if (say) speak(say);
+  if (!banCur) nextBan();
+  if (S.view === "panel") renderPanel();
+}
+function nextBan() {
+  clearTimeout(banH);
+  const el = ensureBan(); banCur = banQ.shift() || null;
+  if (!banCur) { el.classList.remove("on"); return; }
+  const b = banCur, x = b.extra || {};
+  el.className = "t7g-ban on " + b.lvl;
+  el.innerHTML = (b.lvl === "joke" ? `<div class="t7g-jtag">😜 SPASS · keine Navigation</div>` : "") + `<b>${esc(b.title)}</b>${b.sub ? `<span>${esc(b.sub)}</span>` : ""}` +
+    (x.la != null ? `<div class="t7g-banbtns"><button data-ga="maps" data-la="${x.la}" data-lo="${x.lo}">Route in Karten-App</button><button data-ga="banOk">Gesehen</button></div>` : "");
+  if (!x.sticky) banH = setTimeout(nextBan, b.lvl === "alarm" ? 12000 : b.lvl === "joke" ? 9000 : b.lvl === "warn" ? 9000 : 5000);
+}
+function ensureBan() {
+  let el = $("t7gBan"); if (el) return el;
+  el = document.createElement("div"); el.id = "t7gBan"; el.className = "t7g-ban"; document.body.appendChild(el);
+  el.addEventListener("click", (e) => { const a = e.target.closest("[data-ga]"); if (a) onAct(a, e); else nextBan(); });
+  return el;
+}
+function unlockAudio() {
+  try { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === "suspended") actx.resume(); } catch {}
+  try { if (window.speechSynthesis && !S.spoke) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); S.spoke = true; } } catch {}
+}
+function beep(lvl) {
+  if (!CFG.sound || !actx) return;
+  try {
+    const seq = lvl === "alarm" ? [880, 660, 880, 660] : lvl === "joke" ? [523, 659, 784] : lvl === "warn" ? [740, 740] : [660, 880];
+    seq.forEach((f, i) => { const o = actx.createOscillator(), g = actx.createGain(), t = actx.currentTime + i * 0.18; o.frequency.value = f; o.type = lvl === "joke" ? "triangle" : "square"; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.15); o.connect(g).connect(actx.destination); o.start(t); o.stop(t + 0.16); });
+  } catch {}
+}
+function speak(txt) {
+  if (!CFG.voice || !txt || !window.speechSynthesis) return;
+  try { const u = new SpeechSynthesisUtterance(txt); u.lang = "de-DE"; u.rate = 1.02; speechSynthesis.speak(u); } catch {}
+}
+let wl = null;
+async function wake(on) {
+  try { if (on && !wl && navigator.wakeLock && document.visibilityState === "visible") { wl = await navigator.wakeLock.request("screen"); wl.addEventListener("release", () => (wl = null)); } else if (!on && wl) { wl.release(); wl = null; } } catch {}
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && GRP) { wake(true); publishPos(true); } });
+
+// ---------------------------------------------------------------- Der Mark-Spaß (abschaltbar, standardmäßig an)
+const JOKES = {
+  turn: [
+    "Alle biegen jetzt ab – außer {M}. {M} biegt bitte erst 1 km später ab.",
+    "Abbiegen! {M}: genau hier. Ja, hier. … Zu spät. Wenden ist erlaubt.",
+    "Die Gruppe biegt ab. {M} folgt bitte nach Gefühl und Bauchgefühl.",
+    "Abzweig erkannt. Für {M} wird die Route neu berechnet. Wie immer.",
+  ],
+  any: [
+    "Achtung: Der folgende Abschnitt ist nur für Schwerlast geeignet. {M}, du darfst.",
+    "Brücke voraus, Traglast 3,5 t. {M} bitte einzeln und langsam queren.",
+    "Tankstopp in Sicht: Für {M} sind die Zapfsäulen 1 bis 4 reserviert.",
+    "Bitte rechts ranfahren – {M} möchte überholt werden. Schon wieder.",
+    "Wildwechsel voraus. {M}, die Rehe haben Vorfahrt, nicht das Schnitzel.",
+    "{M}, die Gruppe wartet am Treffpunkt. Also: Du bist dann der Treffpunkt.",
+    "Steigung voraus. {M}, bitte rechtzeitig Anlauf nehmen.",
+    "Schotter voraus. {M}, das ist kein Kies für deinen Vorgarten.",
+    "Neuer Rekord: {M} ist seit 10 Minuten nicht stehen geblieben.",
+    "Hinweis der Straßenmeisterei: Bitte {M} nicht füttern.",
+  ],
+  behind: [
+    "{M} hat den Schwerlast-Modus eingeschaltet. Bitte Geduld.",
+    "{M} macht wohl wieder Sightseeing.",
+    "{M} hat die Abkürzung über die Imbissbude genommen.",
+  ],
+  join: [
+    "{M} ist dabei. Die Gruppe gilt ab sofort offiziell als Schwertransport.",
+    "{M} fährt mit. Begleitfahrzeug wird angefordert.",
+  ],
+};
+const isMark = (n) => !!CFG.markName && new RegExp("(^|\\s)" + CFG.markName.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(\\s|$)", "i").test(String(n || ""));
+const markName = () => { if (S.demo) return CFG.markName || "Mark"; for (const m of S.members.values()) if (isMark(m.n)) return m.n; if (isMark(ME.name)) return ME.name; return null; };
+function joke(kind, who) {
+  if (!CFG.mark || !GRP) return false;
+  const M = who || markName(); if (!M) return false;
+  const now = Date.now(); if (now - S.joke.last < (kind === "turn" ? 90000 : 150000)) return false;
+  const list = JOKES[kind]; let i = Math.floor(Math.random() * list.length); if (list.length > 1 && i === S.joke["i" + kind]) i = (i + 1) % list.length; S.joke["i" + kind] = i;
+  const txt = list[i].replace(/\{M\}/g, M);
+  S.joke.last = now;
+  alarm("joke", txt, "", "Spaß-Modus: " + txt);
+  return true;
+}
+function jokeLater(kind, ms, who) { setTimeout(() => joke(kind, who), ms); }
+function checkTurn() {   // Kurswechsel über 65° innerhalb von ~12 s bei Fahrt = Abbiegen
+  const h = S.hist, now = Date.now(); if (h.length < 4 || now - S.joke.turn < 6 * 60e3) return;
+  const old = h.find((x) => now - x[0] < 16000 && now - x[0] > 9000); if (!old) return;
+  if (angDiff(old[1], h[h.length - 1][1]) > 65 && Math.random() < 0.6) { S.joke.turn = now; joke("turn"); }
+}
+function jokeTimer() {   // ab und zu zwischendurch, nur bei Fahrt
+  const now = Date.now();
+  if (!S.joke.next) S.joke.next = now + (12 + Math.random() * 8) * 60e3;
+  if (now > S.joke.next && S.my && S.my.s > 15) { S.joke.next = now + (14 + Math.random() * 10) * 60e3; joke("any"); }
+}
+
+// ---------------------------------------------------------------- Gruppe anlegen / beitreten / verlassen
+const baseUrl = () => /^https?:$/.test(location.protocol) && !/^(localhost|127\.|10\.|192\.168\.)/.test(location.hostname) ? location.origin + location.pathname : PAGES;
+const inviteLink = () => GRP && !GRP.demo ? `${baseUrl()}#gruppe=${GRP.id}.${GRP.key}.${encodeURIComponent(GRP.title || "")}` : "";
+function parseInvite(s) {
+  const m = String(s || "").match(/gruppe=([a-z0-9]{6,20})\.([A-Za-z0-9_-]{16,64})(?:\.([^&\s]*))?/); if (!m) return null;
+  let title = ""; try { title = decodeURIComponent(m[3] || ""); } catch {}
+  return { id: m[1], key: m[2], title: title.slice(0, 40) };
+}
+async function startGroup(g) {
+  stopDemo(); unlockAudio();
+  GRP = Object.assign(g, { t0: Date.now() }); LS.set("t7g_grp", GRP);
+  S.members.clear(); S.meet = null; S.meetMine = null; S.route = null; S.me = { out: false }; S.log = []; S.joke = { last: 0, turn: 0, next: 0 };
+  await loadKey(); connect(); wake(true); publishPos(true);
+  render();
+}
+function createGroup(title) {
+  return startGroup({ id: rnd(12), key: b64u.enc(crypto.getRandomValues(new Uint8Array(16))), title: (title || "").trim().slice(0, 40) || defaultTitle() })
+    .then(() => { const rt = window.T7G_currentRoute && window.T7G_currentRoute(); if (rt) shareRoute(rt); });
+}
+const defaultTitle = () => { const rt = window.T7G_currentRoute && window.T7G_currentRoute(); return rt && rt.name ? String(rt.name).slice(0, 40) : "Ausfahrt " + new Date().toLocaleDateString("de-DE", { weekday: "long" }); };
+function leaveGroup() {
+  if (GRP && !GRP.demo) { pubRaw("e", { u: ME.uid, n: ME.name, k: "bye", id: rnd(6), t: Date.now() }, false); pubRaw("p/" + ME.uid, null, true); if (S.meetMine) pubRaw("m", null, true); }
+  stopDemo();
+  setTimeout(disconnect, 600);
+  GRP = null; LS.set("t7g_grp", null); S.members.clear(); S.meet = null; S.meetMine = null; S.log = []; S.act = []; banQ = []; nextBan(); wake(false);
+  render();
+}
+function sendQuick(k) {
+  unlockAudio();
+  const q = QUICK.find((x) => x.k === k); if (!q) return;
+  const o = { u: ME.uid, n: ME.name || "Fahrer", k, id: rnd(6), t: Date.now() };
+  if (S.my) { o.la = +S.my.la.toFixed(5); o.lo = +S.my.lo.toFixed(5); }
+  S.seen.add(o.u + ":" + o.id);
+  pubRaw("e", o, false);
+  note("ok", `Gesendet: ${q.i} ${q.t}`, online() ? "an alle in der Gruppe" : "Keine Verbindung – wird nicht ankommen", "");
+}
+function setMeet(clear) {
+  if (clear) { S.meet = null; S.meetMine = null; pubRaw("m", null, true); note("ok", "Treffpunkt aufgehoben", ""); render(); return; }
+  if (!S.my) { note("warn", "Kein GPS", "Treffpunkt braucht deinen Standort"); return; }
+  S.meet = S.meetMine = { u: ME.uid, n: ME.name || "Fahrer", la: +S.my.la.toFixed(5), lo: +S.my.lo.toFixed(5), t: Date.now() };
+  pubRaw("m", S.meet, true); note("ok", "Treffpunkt hier gesetzt", "alle sehen jetzt Entfernung und Richtung"); render();
+}
+
+// ---------------------------------------------------------------- Demo (ohne Netz, zum Ausprobieren allein)
+function startDemo() {
+  if (GRP && !GRP.demo) leaveGroup();
+  unlockAudio();
+  const p = LS.get("t7x_pos", null) || [47.5, 11.1];
+  GRP = { id: "demo", demo: true, title: "Demo-Ausfahrt", t0: Date.now() }; S.members.clear(); S.meet = null; S.log = []; S.me = { out: false }; S.joke = { last: 0, turn: 0, next: 0 };
+  const riders = [{ u: "dm1", n: "Jens", off: 260 }, { u: "dm2", n: CFG.markName || "Mark", off: -160 }, { u: "dm3", n: "Steffi", off: 130 }];
+  const D = { t: 0, me: { la: p[0], lo: p[1], b: 45, along: 0 }, riders: riders.map((r) => Object.assign(r, { along: r.off })) };
+  S.demo = D;
+  const step = () => {
+    if (!S.demo) return;
+    D.t++;
+    const tm = D.t, v = 22;
+    const heading = tm < 32 ? 45 : 135;   // nach ~30 s biegt die Gruppe ab
+    const k = Math.cos(p[0] * RAD) * 111320, ky = 110540;
+    const pos = (along) => { const a1 = Math.min(along, 32 * v), a2 = Math.max(0, along - 32 * v); return { la: p[0] + (a1 * Math.cos(45 * RAD) + a2 * Math.cos(135 * RAD)) / ky, lo: p[1] + (a1 * Math.sin(45 * RAD) + a2 * Math.sin(135 * RAD)) / k, b: along < 32 * v ? 45 : 135 }; };
+    D.me.along += v; const mp = pos(D.me.along);
+    onGps({ lat: mp.la, lon: mp.lo, spd: v * 3.6, brg: heading, acc: 5, fix: true, t7g: true });
+    D.riders.forEach((r) => {
+      let rv = v;
+      if (r.u === "dm2") rv = tm > 10 && tm < 60 ? 4 : tm >= 75 && tm < 120 ? 40 : v;   // Mark fällt zurück und holt wieder auf
+      if (r.u === "dm3" && tm > 130 && tm < 300) rv = 0;   // Steffi bleibt stehen
+      r.along += rv; const q = pos(r.along);
+      onPos({ u: r.u, n: r.n, la: q.la, lo: q.lo, s: Math.round(rv * 3.6), b: q.b, t: Date.now() }, false);
+    });
+    if (tm === 6) joke("any");
+    if (tm === 22) onEvent({ u: "dm3", n: "Steffi", k: "fuel", id: "x" + tm, la: pos(D.riders[2].along).la, lo: pos(D.riders[2].along).lo, t: Date.now() });
+    if (tm === 34) { S.joke.last = 0; joke("turn"); }
+    if (S.view === "panel") renderPanel();
+  };
+  D.h = setInterval(step, 1000); step();
+  render();
+}
+function stopDemo() { if (S.demo) { clearInterval(S.demo.h); S.demo = null; if (GRP && GRP.demo) { GRP = null; S.members.clear(); S.my = null; } } }
+
+// ---------------------------------------------------------------- Oberfläche
+let root = null;
+function ensureRoot() {
+  if (root) return root;
+  root = document.createElement("div"); root.id = "t7g"; document.body.appendChild(root);
+  root.addEventListener("click", (e) => { const a = e.target.closest("[data-ga]"); if (a) onAct(a, e); });
+  root.addEventListener("input", (e) => { const t = e.target; if (t.id === "t7gName") { ME.name = t.value.trim().slice(0, 24); LS.set("t7g_me", ME); } if (t.id === "t7gMark") { CFG.markName = t.value.trim().slice(0, 24); saveCfg(); } });
+  return root;
+}
+const dark = () => { const a = $("app"); return !!(a && a.classList.contains("night")) || (!a && matchMedia("(prefers-color-scheme: dark)").matches); };
+function openPanel(view) {
+  ensureRoot(); S.view = view || "panel"; S.sheet = null;
+  root.className = "on" + (dark() ? " dk" : "");
+  renderPanel();
+}
+function closePanel() { S.view = null; S.sheet = null; if (root) { root.className = ""; root.innerHTML = ""; } render(); }
+function renderPanel() {
+  if (!root || !S.view) return;
+  const body = root.querySelector(".g-body"), y = body ? body.scrollTop : 0;
+  const focus = document.activeElement && root.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
+  if (focus && S.view === "panel" && !S.sheet) { updateLive(); return; }   // beim Tippen nicht neu aufbauen
+  if (focus && S.view !== "panel") return;
+  root.innerHTML = `<div class="g-head"><button class="g-x" data-ga="close">✕</button><div class="g-ttl">${GRP ? "👥 " + esc(GRP.title || "Gruppenfahrt") : "👥 Gruppenfahrt"}</div>${GRP ? `<span class="g-net ${online() ? "ok" : ""}">${GRP.demo ? "Demo" : online() ? "verbunden" : "verbinde …"}</span>` : ""}</div>
+    <div class="g-body">${S.view === "join" ? joinHtml() : GRP ? groupHtml() : startHtml()}</div>${S.sheet ? sheetHtml() : ""}`;
+  const nb = root.querySelector(".g-body"); if (nb) nb.scrollTop = y;
+  drawRadar();
+}
+function updateLive() { const l = root.querySelector(".g-list"); if (l) l.innerHTML = listHtml(); drawRadar(); }
+function startHtml() {
+  return `<p class="g-p">Alle sehen sich gegenseitig, und wenn jemand mehr als <b>${fmtDist(CFG.gap)}</b> zurückfällt, gibt es eine Warnung. Mitmachen geht über einen Link – einfach in die WhatsApp-Gruppe schicken.</p>
+    <label class="g-lbl">Dein Name</label><input id="t7gName" class="g-in" maxlength="24" placeholder="z. B. Arno" value="${esc(ME.name)}" autocomplete="off">
+    <label class="g-lbl">Name der Ausfahrt</label><input id="t7gTitle" class="g-in" maxlength="40" placeholder="${esc(defaultTitle())}" autocomplete="off">
+    <button class="g-big acc" data-ga="create">＋ Neue Gruppenfahrt starten</button>
+    <label class="g-lbl">Schon einen Link bekommen?</label><input id="t7gLink" class="g-in" placeholder="Link oder Code hier einfügen" autocomplete="off">
+    <button class="g-big" data-ga="joinLink">Mitfahren</button>
+    <button class="g-big ghost" data-ga="demo">▶ Demo ausprobieren (ohne Netz)</button>
+    <p class="g-small">Standorte gehen verschlüsselt nur an die Gruppe und nur, solange du mitfährst. Kein Konto nötig. Auf dem iPhone den Bildschirm anlassen (die App hält ihn wach), sonst pausiert das GPS.</p>`;
+}
+function joinHtml() {
+  const g = S.pending || {};
+  return `<p class="g-p">Du wurdest zur Gruppenfahrt <b>${esc(g.title || "ohne Namen")}</b> eingeladen.</p>
+    <label class="g-lbl">Dein Name (so sehen dich die anderen)</label><input id="t7gName" class="g-in" maxlength="24" placeholder="z. B. Mark" value="${esc(ME.name)}" autocomplete="off">
+    <button class="g-big acc" data-ga="joinGo">🏍 Mitfahren</button>
+    <button class="g-big ghost" data-ga="close">Nicht jetzt</button>
+    <p class="g-small">Dein Standort geht verschlüsselt nur an diese Gruppe, solange du mitfährst. Verlassen jederzeit über „Gruppe verlassen“.</p>`;
+}
+function groupHtml() {
+  const n = (S.act || []).length, total = S.members.size + 1;
+  const stat = !online() ? `<div class="g-stat off">Keine Verbindung – Standorte werden gesendet, sobald wieder Netz da ist</div>`
+    : total < 2 ? `<div class="g-stat">Noch allein – lade die anderen ein ↓</div>`
+    : S.groupOk ? `<div class="g-stat ok">✓ Alle zusammen · ${n} von ${total} aktiv</div>` : `<div class="g-stat bad">⚠ ${S.outCount} nicht bei der Gruppe</div>`;
+  const meet = S.meet ? `<div class="g-meet">🏁 Treffpunkt (${esc(S.meet.n)}): <b>${esc(distTo(S.meet.la, S.meet.lo) || "–")}</b><button data-ga="maps" data-la="${S.meet.la}" data-lo="${S.meet.lo}">Route</button></div>` : "";
+  return `${stat}${meet}
+    <div class="g-radarw"><canvas id="t7gRadar"></canvas></div>
+    <div class="g-list">${listHtml()}</div>
+    <div class="g-sec">Schnellnachricht an alle</div>
+    <div class="g-quick">${QUICK.map((q) => `<button class="${q.k === "help" ? "sos" : ""}" data-ga="${q.k === "help" ? "helpAsk" : "quick"}" data-k="${q.k}"><span>${q.i}</span>${esc(q.t)}</button>`).join("")}</div>
+    <div class="g-row2"><button class="g-big" data-ga="meet">🏁 Treffpunkt hier</button>${S.meet ? `<button class="g-big ghost" data-ga="meetClr">Treffpunkt löschen</button>` : ""}</div>
+    ${GRP.demo ? `<button class="g-big acc" data-ga="leave">Demo beenden</button>` : `<button class="g-big acc" data-ga="invite">📲 Andere einladen (WhatsApp)</button>`}
+    <div class="g-sec">Einstellungen</div>
+    <div class="g-set"><span>Warnen ab Abstand</span><div class="g-seg">${[400, 800, 1500, 3000].map((v) => `<button class="${CFG.gap === v ? "on" : ""}" data-ga="gap" data-v="${v}">${fmtDist(v)}</button>`).join("")}</div></div>
+    <div class="g-set"><span>Sprachansagen</span>${tog("voice")}</div>
+    <div class="g-set"><span>Warntöne</span>${tog("sound")}</div>
+    <div class="g-set"><span>😜 Mark-Spaß<small>Scherz-Hinweise, deutlich als Spaß markiert</small></span>${tog("mark")}</div>
+    ${CFG.mark ? `<div class="g-set"><span>Wer wird geärgert?</span><input id="t7gMark" class="g-in sm" maxlength="24" value="${esc(CFG.markName)}"></div>` : ""}
+    <div class="g-set"><span>Dein Name</span><input id="t7gName" class="g-in sm" maxlength="24" value="${esc(ME.name)}"></div>
+    ${S.log.length ? `<div class="g-sec">Letzte Meldungen</div><div class="g-log">${S.log.slice(0, 8).map((l) => `<div class="${l.lvl}"><i>${new Date(l.t).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</i>${esc(l.title)}</div>`).join("")}</div>` : ""}
+    ${GRP.demo ? "" : `<button class="g-big ghost danger" data-ga="leaveAsk">Gruppe verlassen</button>`}`;
+}
+const tog = (k) => `<button class="g-tog ${CFG[k] ? "on" : ""}" data-ga="tog" data-k="${k}"><i></i></button>`;
+function listHtml() {
+  const now = Date.now(), rows = [];
+  rows.push(`<div class="g-m me"><i style="background:${colorOf(ME.uid)}">${esc(initials(ME.name || "Du"))}</i><div><b>${ME.name ? esc(ME.name) + " (du)" : "Du"}</b><small>${S.my ? `${Math.round(S.my.s)} km/h` : "warte auf GPS …"}${S.me.out ? " · nicht bei der Gruppe" : ""}</small></div></div>`);
+  const arr = [...S.members.values()].map((m) => ({ m, d: S.my ? distM(S.my.la, S.my.lo, m.la, m.lo) : Infinity })).sort((a, b) => a.d - b.d);
+  arr.forEach(({ m, d }) => {
+    const age = now - m.rx, stale = age > 60000;
+    const b = S.my ? bearing(S.my.la, S.my.lo, m.la, m.lo) - (S.my.s > 8 && S.my.b != null ? S.my.b : 0) : 0;
+    const st = stale ? `<em class="st">kein Signal ${ago(age)}</em>` : m.out ? `<em class="bad">${m.where === "vorn" ? "voraus" : "zurück"} ${fmtDist(m.gapD || 0)}</em>` : m.stopAl ? `<em class="warn">steht</em>` : "";
+    rows.push(`<div class="g-m${stale ? " old" : ""}" data-ga="who" data-u="${m.uid}"><i style="background:${colorOf(m.uid)}">${esc(initials(m.n))}</i><div><b>${esc(m.n)}</b><small>${Math.round(m.s || 0)} km/h · ${ago(age)} ${st}</small></div><span class="g-d">${S.my ? `<s style="transform:rotate(${Math.round(b)}deg)">↑</s>${fmtDist(d)}` : ""}</span></div>`);
+  });
+  return rows.join("");
+}
+function drawRadar() {
+  const c = $("t7gRadar"); if (!c) return;
+  const r = c.getBoundingClientRect(); if (!r.width) return;
+  const dpr = window.devicePixelRatio || 1; c.width = r.width * dpr; c.height = r.height * dpr;
+  const g = c.getContext("2d"); g.scale(dpr, dpr);
+  const W = r.width, H = r.height, cx = W / 2, cy = H / 2, R = Math.min(W, H) / 2 - 14, dk = root.classList.contains("dk");
+  const fg = dk ? "#e8edf3" : "#101418", dim = dk ? "#5b6672" : "#a9b3bf";
+  if (!S.my) { g.fillStyle = dim; g.font = "600 15px Inter,sans-serif"; g.textAlign = "center"; g.fillText("Warte auf GPS …", cx, cy); return; }
+  const up = S.my.s > 8 && S.my.b != null ? S.my.b : 0;
+  const pts = [...S.members.values()].filter((m) => Date.now() - m.rx < 30 * 60e3).map((m) => ({ m, d: distM(S.my.la, S.my.lo, m.la, m.lo), b: bearing(S.my.la, S.my.lo, m.la, m.lo) }));
+  if (S.meet) pts.push({ meet: true, d: distM(S.my.la, S.my.lo, S.meet.la, S.meet.lo), b: bearing(S.my.la, S.my.lo, S.meet.la, S.meet.lo) });
+  const far = Math.max(300, ...pts.map((p) => p.d));
+  const steps = [250, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000]; const scale = steps.find((s) => s >= far * 1.1) || far * 1.1;
+  g.strokeStyle = dim; g.lineWidth = 1; g.fillStyle = dim; g.font = "600 11px Inter,sans-serif"; g.textAlign = "left";
+  [0.5, 1].forEach((f) => { g.beginPath(); g.arc(cx, cy, R * f, 0, 7); g.stroke(); g.fillText(fmtDist(scale * f), cx + 4, cy - R * f + 12); });
+  if (CFG.gap < scale) { g.setLineDash([5, 5]); g.strokeStyle = "#e5484d88"; g.beginPath(); g.arc(cx, cy, R * CFG.gap / scale, 0, 7); g.stroke(); g.setLineDash([]); }
+  g.fillStyle = dim; g.textAlign = "center"; g.fillText(up ? "▲ Fahrtrichtung" : "N", cx, 11);
+  pts.forEach((p) => {
+    const a = (p.b - up) * RAD, rr = R * Math.min(1, p.d / scale), x = cx + Math.sin(a) * rr, y = cy - Math.cos(a) * rr;
+    if (p.meet) { g.font = "20px sans-serif"; g.fillText("🏁", x, y + 7); return; }
+    const old = Date.now() - p.m.rx > 60000;
+    g.globalAlpha = old ? 0.4 : 1; g.fillStyle = colorOf(p.m.uid); g.beginPath(); g.arc(x, y, 13, 0, 7); g.fill();
+    if (p.m.out) { g.strokeStyle = "#e5484d"; g.lineWidth = 3; g.beginPath(); g.arc(x, y, 17, 0, 7); g.stroke(); }
+    g.fillStyle = "#fff"; g.font = "800 11px Inter,sans-serif"; g.fillText(initials(p.m.n), x, y + 4); g.globalAlpha = 1;
+  });
+  g.fillStyle = colorOf(ME.uid); g.strokeStyle = dk ? "#000" : "#fff"; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(cx, cy - 13); g.lineTo(cx + 9, cy + 10); g.lineTo(cx, cy + 5); g.lineTo(cx - 9, cy + 10); g.closePath(); g.fill(); g.stroke();
+  g.fillStyle = fg;
+}
+function sheetHtml() {
+  const s = S.sheet;
+  return `<div class="g-sheet" data-ga="sheetBg"><div class="g-sh"><h3>${esc(s.title)}</h3>${s.html || ""}${(s.items || []).map((it, i) => `<button class="g-big ${it.cls || ""}" data-ga="sheetIt" data-i="${i}">${esc(it.label)}</button>`).join("")}</div></div>`;
+}
+function sheet(title, html, items) { S.sheet = { title, html, items }; renderPanel(); }
+function inviteSheet() {
+  const link = inviteLink(), rt = S.route, txt = `🏍 Gruppenfahrt „${GRP.title}“ mit T7 ${SOLO ? "Supermoto" : "Nav"}${rt ? `\nRoute: ${rt.name} (${de(routeLen(rt.pts) / 1000, 0)} km)` : ""}\n\nLink antippen, Namen eingeben, mitfahren – die Route ist gleich dabei:\n${link}\n\nIm Browser (iPhone: Safari) öffnen. Standort geht nur verschlüsselt an die Gruppe.`;
+  sheet("Andere einladen", `<p class="g-p">Schick den Link in eure WhatsApp-Gruppe. Wer ihn antippt, ist mit einem Namen sofort dabei.</p><div class="g-code">${esc(link)}</div>`, [
+    { label: "💬 In WhatsApp teilen", cls: "wa", fn: () => { const u = "https://wa.me/?text=" + encodeURIComponent(txt); if (APK && window.Android && window.Android.openUrl) window.Android.openUrl(u); else window.open(u, "_blank"); } },
+    { label: "⇪ Teilen …", fn: async () => { try { if (navigator.share) await navigator.share({ text: txt }); else { await navigator.clipboard.writeText(txt); note("ok", "Einladung kopiert", "in eine Nachricht einfügen"); } } catch (e) { if (e && e.name !== "AbortError") note("warn", "Teilen nicht möglich", ""); } } },
+    { label: "⧉ Link kopieren", fn: async () => { try { await navigator.clipboard.writeText(link); note("ok", "Link kopiert", ""); } catch { note("warn", "Kopieren nicht möglich", "Link oben markieren und kopieren"); } } },
+    { label: "Fertig", cls: "ghost", fn: () => {} },
+  ]);
+}
+const routeLen = (p) => { let d = 0; for (let i = 1; i < p.length; i++) d += distM(p[i - 1][0], p[i - 1][1], p[i][0], p[i][1]); return d; };
+function whoSheet(uid) {
+  const m = S.members.get(uid); if (!m) return;
+  sheet(m.n, `<p class="g-p">${esc(distTo(m.la, m.lo) || "Entfernung unbekannt (kein eigenes GPS)")}<br>${Math.round(m.s || 0)} km/h · letzte Meldung ${ago(Date.now() - m.rx)}</p>`, [
+    { label: "🧭 Route in Karten-App", fn: () => openMaps(m.la, m.lo) },
+    { label: "Schließen", cls: "ghost", fn: () => {} },
+  ]);
+}
+function openMaps(la, lo) {
+  const u = IOS ? `https://maps.apple.com/?daddr=${la},${lo}&dirflg=d` : `https://www.google.com/maps/dir/?api=1&destination=${la},${lo}`;
+  if (APK && window.Android && window.Android.openUrl) window.Android.openUrl(u); else window.open(u, "_blank");
+}
+function onAct(el, e) {
+  const a = el.dataset.ga;
+  switch (a) {
+    case "close": if (S.view === "join") S.pending = null; closePanel(); break;
+    case "create": { unlockAudio(); const t = $("t7gTitle"); if (!ME.name) { note("warn", "Bitte deinen Namen eingeben", ""); $("t7gName") && $("t7gName").focus(); return; } createGroup(t && t.value).then(() => { openPanel(); inviteSheet(); }); break; }
+    case "joinLink": { const v = ($("t7gLink") || {}).value, g = parseInvite(v); if (!g) { note("warn", "Link nicht erkannt", "Den ganzen Einladungslink einfügen"); return; } if (!ME.name) { note("warn", "Bitte deinen Namen eingeben", ""); return; } startGroup(g).then(() => openPanel()); break; }
+    case "joinGo": { if (!ME.name) { note("warn", "Bitte deinen Namen eingeben", ""); $("t7gName") && $("t7gName").focus(); return; } const g = S.pending; S.pending = null; if (g) startGroup(g).then(() => { openPanel(); note("ok", `Du fährst mit: ${g.title || "Gruppenfahrt"}`, ""); }); break; }
+    case "demo": startDemo(); openPanel(); break;
+    case "invite": inviteSheet(); break;
+    case "quick": sendQuick(el.dataset.k); break;
+    case "helpAsk": sheet("Hilfe-Ruf an alle senden?", `<p class="g-p">Alle in der Gruppe bekommen einen lauten Alarm mit deinem Standort.</p>`, [{ label: "🆘 Ja, Hilfe rufen", cls: "sos", fn: () => sendQuick("help") }, { label: "Abbrechen", cls: "ghost", fn: () => {} }]); break;
+    case "meet": setMeet(false); break;
+    case "meetClr": setMeet(true); break;
+    case "maps": openMaps(el.dataset.la, el.dataset.lo); if (el.closest("#t7gBan")) nextBan(); break;
+    case "banOk": nextBan(); break;
+    case "gap": CFG.gap = +el.dataset.v; saveCfg(); S.me.out = false; S.members.forEach((m) => (m.out = false)); renderPanel(); break;
+    case "tog": CFG[el.dataset.k] = !CFG[el.dataset.k]; saveCfg(); unlockAudio(); renderPanel(); if (el.dataset.k === "mark" && CFG.mark) { S.joke.last = 0; joke("any", markName() || CFG.markName || "Mark"); } break;
+    case "who": whoSheet(el.dataset.u); break;
+    case "leaveAsk": sheet("Gruppe verlassen?", `<p class="g-p">Dein Standort wird nicht mehr geteilt. Mit dem Link kannst du jederzeit wieder beitreten.</p>`, [{ label: "Ja, verlassen", cls: "danger", fn: () => { leaveGroup(); } }, { label: "Abbrechen", cls: "ghost", fn: () => {} }]); break;
+    case "leave": leaveGroup(); break;
+    case "sheetIt": { const it = S.sheet && S.sheet.items[+el.dataset.i]; S.sheet = null; renderPanel(); if (it && it.fn) it.fn(); break; }
+    case "sheetBg": if (e.target === el) { S.sheet = null; renderPanel(); } break;
+  }
+}
+
+// ---------------------------------------------------------------- Knöpfe in der App & Abzeichen
+function badgeTxt() {
+  if (!GRP) return "👥 Gruppe";
+  const total = S.members.size + 1;
+  return `👥 ${total}${!online() ? " ⋯" : S.groupOk ? " ✓" : " ⚠ " + S.outCount}`;
+}
+function render() {
+  const cls = !GRP ? "" : !online() ? "off" : S.groupOk ? "ok" : "bad";
+  const pill = $("t7gPill"); if (pill) { pill.textContent = GRP ? badgeTxt().replace("👥 ", "Gruppe ") : "Gruppe"; pill.className = "xpill t7g-pill " + cls; }
+  const pb = $("t7gPh"); if (pb) { pb.textContent = badgeTxt(); pb.className = "t7g-ph " + cls; }
+  // im Hardenduro-Modus (eigene Vollbild-Ansicht) ein kleines Abzeichen oben
+  const xr = $("xroot"), show = GRP && xr && xr.classList.contains("on") && !S.view;
+  let bd = $("t7gBadge");
+  if (show && !bd) { bd = document.createElement("button"); bd.id = "t7gBadge"; bd.addEventListener("click", () => openPanel()); document.body.appendChild(bd); }
+  if (bd) { bd.hidden = !show; bd.textContent = badgeTxt(); bd.className = cls; }
+  if (S.view === "panel") renderPanel();
+}
+function addButtons() {
+  const gps = $("stGps");
+  if (gps && !$("t7gPill")) {
+    const b = document.createElement("button"); b.id = "t7gPill"; b.className = "xpill t7g-pill"; b.textContent = "Gruppe";
+    b.addEventListener("click", () => openPanel());
+    const pills = gps.parentNode.querySelectorAll(".xpill"); (pills.length ? pills[pills.length - 1] : gps).after(b);
+  }
+  const pm = document.querySelector("#phone .pmap");
+  if (pm && !$("t7gPh")) {
+    const b = document.createElement("button"); b.id = "t7gPh"; b.className = "t7g-ph"; b.textContent = "👥 Gruppe";
+    b.addEventListener("click", (e) => { e.stopPropagation(); openPanel(); });
+    pm.appendChild(b);
+  }
+  render();
+}
+function checkHash() {
+  const g = parseInvite(location.hash) || parseInvite(location.search);
+  if (!g) return;
+  try { history.replaceState(null, "", location.pathname + location.search.replace(/[?&]gruppe=[^&]*/, "")); } catch {}
+  if (GRP && GRP.id === g.id) { openPanel(); return; }
+  S.pending = g; openPanel("join");
+  if (GRP && !GRP.demo) note("info", "Du bist noch in einer anderen Gruppe", "„Mitfahren“ wechselt in die neue Gruppe");
+}
+window.addEventListener("hashchange", checkHash);
+
+function init() {
+  if (SOLO) soloGps();
+  else if (!hookApp()) { let n = 0; const h = setInterval(() => { if (hookApp() || ++n > 20) clearInterval(h); }, 500); }
+  [100, 900, 2500].forEach((t) => setTimeout(addButtons, t));
+  setInterval(() => { analyze(); jokeTimer(); render(); }, 2000);
+  setInterval(() => publishPos(), 1000);
+  if (GRP && !GRP.demo) { loadKey().then(connect); wake(true); }
+  else if (GRP && GRP.demo) { GRP = null; LS.set("t7g_grp", null); }
+  checkHash();
+  if (Q.get("gdemo") === "1") { startDemo(); openPanel(); }
+  ["touchend", "click"].forEach((ev) => document.addEventListener(ev, unlockAudio, { once: true, capture: true }));
+}
+window.T7G = { shareRoute, inGroup: () => !!GRP, online, invite: () => { openPanel(); if (GRP && !GRP.demo) inviteSheet(); }, colorOf, initials, open: openPanel, close: closePanel, demo: startDemo, state: () => ({ GRP, ME, CFG, S }), parseInvite, inviteLink, joke, analyze };
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
+})();
