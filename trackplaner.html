@@ -1211,12 +1211,24 @@ function xcDrawMap(g, w, h) {
   g.restore();
 }
 // ---- Kacheln: Höhen (Terrarium z14), Satellit (Esri z15), OSM-Vektoren (OpenFreeMap z14)
-const XCT = { dem: new Map(), sat: new Map(), vec: new Map() };
+const XCT = { dem: new Map(), sat: new Map(), vec: new Map(), ovp: new Map() };
 const tX = (lon, z) => (lon + 180) / 360 * 2 ** z, tY = (lat, z) => { const s = Math.sin(lat * Math.PI / 180); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 2 ** z; };
 async function xcImg(url) { const img = new Image(); img.crossOrigin = "anonymous"; img.src = url; await img.decode(); const c = document.createElement("canvas"); c.width = c.height = 256; const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(img, 0, 0); return g.getImageData(0, 0, 256, 256).data; }
 async function xcDem(x, y) { const k = x + "/" + y; if (XCT.dem.has(k)) return XCT.dem.get(k); let e = null; try { const d = await xcImg(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/14/${x}/${y}.png`); e = new Float32Array(65536); for (let i = 0; i < 65536; i++) e[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768; } catch (er) {} XCT.dem.set(k, e); return e; }
 async function xcSat(x, y) { const k = x + "/" + y; if (XCT.sat.has(k)) return XCT.sat.get(k); let d = null; try { d = await xcImg(`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/15/${y}/${x}`); } catch (er) {} XCT.sat.set(k, d); return d; }
-const XC_ROAD = /^(motorway|trunk|primary|secondary|tertiary|minor|service|rail|transit|busway|raceway)$/;
+const XC_ROAD = /^(motorway|trunk|primary|secondary|tertiary|minor|service|rail|transit|busway)$/;
+// OSM-Details, die in den Vektorkacheln fehlen: Zäune/Mauern, Felskanten, Moor/Geröll, offizielle Motorsport-Strecken (einmal je Fläche, mit Zeitlimit)
+const XC_OVP = ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"];
+async function xcOvp(s, w, n, e) {
+  const key = [s, w, n, e].map((v) => v.toFixed(4)).join(","); if (XCT.ovp.has(key)) return XCT.ovp.get(key);
+  const q = `[out:json][timeout:12][bbox:${key}];(way[barrier~"^(fence|wall|retaining_wall|city_wall|guard_rail)$"];way[natural~"^(cliff|wetland|scree)$"];way[highway=raceway];way[leisure=track][sport~"moto|enduro|trial"];);out geom tags;`;
+  const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 15000); let res = null;
+  try { const j = await Promise.any(XC_OVP.map(async (u) => { const r = await fetch(u, { method: "POST", body: "data=" + encodeURIComponent(q), signal: ac.signal }); if (!r.ok) throw 0; const d = await r.json(); if (!d.elements) throw 0; return d; }));
+    res = { bar: [], cliff: [], soft: [], off: [] };
+    for (const el of j.elements) { if (!el.geometry) continue; const l = el.geometry.map((p) => [p.lat, p.lon]), t = el.tags || {}; if (t.highway === "raceway" || t.leisure === "track") res.off.push(l); else if (t.natural === "cliff") res.cliff.push(l); else if (t.barrier) res.bar.push(l); else res.soft.push(l); }
+    XCT.ovp.set(key, res);
+  } catch (er) {} clearTimeout(tm); ac.abort(); return res;
+}
 async function xcVec(x, y) {
   const k = x + "/" + y; if (XCT.vec.has(k)) return XCT.vec.get(k); const out = { wood: [], block: [], water: [], ways: [], rivers: [] };
   try { if (!OFM.url) { const tj = await (await fetch("https://tiles.openfreemap.org/planet")).json(); OFM.url = tj.tiles[0]; }
@@ -1241,19 +1253,23 @@ async function xcBuild() {
   try {
     const poly = area.pts, km = +$("xcKm").value, hard = +$("xcHard").value;
     let s = 90, n = -90, w = 180, e = -180; for (const p of poly) { s = Math.min(s, p[0]); n = Math.max(n, p[0]); w = Math.min(w, p[1]); e = Math.max(e, p[1]); }
-    const ky = 110540, kx = 111320 * Math.cos((s + n) / 2 * Math.PI / 180); let C = 10; while (((n - s) * ky / C) * ((e - w) * kx / C) > 260000) C += 2;
+    const ky = 110540, kx = 111320 * Math.cos((s + n) / 2 * Math.PI / 180); let C = xcArea(poly) < 1e6 ? 6 : 10; while (((n - s) * ky / C) * ((e - w) * kx / C) > 260000) C += 2;
     const W = Math.ceil((e - w) * kx / C) + 1, H = Math.ceil((n - s) * ky / C) + 1, LL = (i, j) => [n - (j + .5) * C / ky, w + (i + .5) * C / kx];
     // Kacheln laden
     st("Lade Höhen, Satellitenbild und Karten­daten …");
     const tiles = (z, f) => { const out = []; for (let x = Math.floor(tX(w, z)); x <= Math.floor(tX(e, z)); x++) for (let y = Math.floor(tY(n, z)); y <= Math.floor(tY(s, z)); y++) out.push([x, y]); return out; };
     const t14 = tiles(14), t15 = tiles(15); if (t15.length > 120) throw new Error("Fläche zu groß (max. ca. 25 km²)");
+    const ovpP = xcOvp(s, w, n, e);
     for (let i = 0; i < t14.length; i += 6) await Promise.all(t14.slice(i, i + 6).flatMap(([x, y]) => [xcDem(x, y), xcVec(x, y)]));
     for (let i = 0; i < t15.length; i += 6) await Promise.all(t15.slice(i, i + 6).map(([x, y]) => xcSat(x, y)));
+    st("Lade Zäune, Felsen, Strecken …"); const ovp = await ovpP;
     st("Werte Gelände aus …"); await new Promise((r) => setTimeout(r, 0));
+    const demAt = (lat, lon) => { const fx = tX(lon, 14) * 256 - .5, fy = tY(lat, 14) * 256 - .5, x0 = Math.floor(fx), y0 = Math.floor(fy), a = fx - x0, b = fy - y0, g = (X2, Y2) => { const t = XCT.dem.get((X2 >> 8) + "/" + (Y2 >> 8)); return t ? t[(Y2 & 255) * 256 + (X2 & 255)] : NaN; };
+      const v = [g(x0, y0), g(x0 + 1, y0), g(x0, y0 + 1), g(x0 + 1, y0 + 1)], d = v.find((q) => !isNaN(q)); if (d === undefined) return 0; for (let q = 0; q < 4; q++) if (isNaN(v[q])) v[q] = d; return v[0] * (1 - a) * (1 - b) + v[1] * a * (1 - b) + v[2] * (1 - a) * b + v[3] * a * b; };
     const N = W * H, ele = new Float32Array(N), forest = new Float32Array(N), block = new Uint8Array(N), way = new Uint8Array(N), inside = new Uint8Array(N), river = new Uint8Array(N), bridge = new Uint8Array(N);
     const px = (lat, lon, z, getT) => { const fx = tX(lon, z) , fy = tY(lat, z), x = Math.floor(fx), y = Math.floor(fy), t = getT(x + "/" + y); if (!t) return null; return [t, Math.min(255, Math.floor((fx - x) * 256)), Math.min(255, Math.floor((fy - y) * 256))]; };
     for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const k = j * W + i, p = LL(i, j); inside[k] = xcInPoly(p, poly) ? 1 : 0;
-      const d = px(p[0], p[1], 14, (q) => XCT.dem.get(q)); ele[k] = d ? d[0][d[2] * 256 + d[1]] : 0;
+      ele[k] = demAt(p[0], p[1]);
       const sa = px(p[0], p[1], 15, (q) => XCT.sat.get(q)); if (sa) { const o = (sa[2] * 256 + sa[1]) * 4, R = sa[0][o], G = sa[0][o + 1], B = sa[0][o + 2], exg = 2 * G - R - B, br = (R + G + B) / 3;
         forest[k] = Math.max(0, Math.min(1, (exg + 6) / 30)) * Math.max(0, Math.min(1, (150 - br) / 70)); } }
     // Vektoren rastern: Wald, Gebäude/Siedlung/Wasser (gesperrt), vorhandene Wege (meiden)
@@ -1262,16 +1278,26 @@ async function xcBuild() {
         for (let q = 0; q + 1 < xx.length; q += 2) for (let x = Math.max(0, Math.ceil(xx[q])); x <= Math.min(W - 1, Math.floor(xx[q + 1])); x++) fn(y * W + x); } };
     const line = (l, r, fn) => { for (let a = 1; a < l.length; a++) { const x0 = (l[a - 1][1] - w) * kx / C, y0 = (n - l[a - 1][0]) * ky / C, x1 = (l[a][1] - w) * kx / C, y1 = (n - l[a][0]) * ky / C, st2 = Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2) + 1;
       for (let t = 0; t <= st2; t++) { const cx = Math.floor(x0 + (x1 - x0) * t / st2), cy = Math.floor(y0 + (y1 - y0) * t / st2); for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) { const X2 = cx + dx, Y2 = cy + dy; if (X2 >= 0 && Y2 >= 0 && X2 < W && Y2 < H) fn(Y2 * W + X2); } } } };
-    const seen = new Set(), nodes = new Map(), roadL = [], road = new Uint8Array(N);
+    const seen = new Set(), nodes = new Map(), roadL = [], road = new Uint8Array(N), off = new Uint8Array(N), wayL = [], offV = [];
     for (const [x, y] of t14) { const v = XCT.vec.get(x + "/" + y); if (!v) continue;
       for (const r of v.wood) fillPoly(r, (k) => { forest[k] = Math.max(forest[k], .9); });
       for (const r of v.block) fillPoly(r, (k) => { block[k] = 1; });
       for (const r of v.water) fillPoly(r, (k) => { block[k] = 2; });
       for (const l of v.ways) { const id = l[0] + "" + l[l.length - 1]; if (seen.has(id)) continue; seen.add(id); const rd = XC_ROAD.test(l.k || "");
-        line(l, rd ? 2 : 1, (k) => { way[k] = 2; }); if (l.br === "bridge" || l.br === "ford") line(l, 1, (k) => { bridge[k] = 1; });
+        if (l.k === "raceway") offV.push(l); else { wayL.push(l); line(l, rd ? 2 : 1, (k) => { way[k] = 2; }); } if (l.br === "bridge" || l.br === "ford") line(l, 1, (k) => { bridge[k] = 1; });
         if (rd && l.br !== "tunnel" && l.br !== "bridge") roadL.push(l);
         l.forEach((q, a) => { const key = q[0].toFixed(7) + "," + q[1].toFixed(7), o = nodes.get(key) || { d: 0, r: false, p: q }; o.d += (a === 0 || a === l.length - 1) ? 1 : 2; if (rd) o.r = true; nodes.set(key, o); }); }
       for (const l of v.rivers) { const id = "w" + l[0] + "" + l[l.length - 1]; if (seen.has(id)) continue; seen.add(id); const big = /^(river|canal)$/.test(l.k); line(l, big ? 2 : 1, (k) => { river[k] = Math.max(river[k], big ? 2 : 1); }); } }
+    // Offizielle Strecken (Raceway/Motocross): bevorzugte Linie. Zäune/Mauern: nur dort offen, wo ein Weg sie kreuzt. Felskanten, Moor, Geröll: gesperrt
+    const offL = ovp && ovp.off.length ? ovp.off : offV; for (const l of offL) line(l, 0, (k) => { off[k] = 1; if (block[k] === 1) block[k] = 0; });
+    if (ovp) { const gate = new Uint8Array(N), cx2 = (p) => (p[1] - w) * kx / C, cy2 = (p) => (n - p[0]) * ky / C;
+      for (const b of ovp.bar) { let s2 = 90, n2 = -90, w2 = 180, e2 = -180; for (const p of b) { s2 = Math.min(s2, p[0]); n2 = Math.max(n2, p[0]); w2 = Math.min(w2, p[1]); e2 = Math.max(e2, p[1]); }
+        for (const l of wayL.concat(offL)) for (let a = 1; a < l.length; a++) { const p = l[a - 1], q = l[a]; if (Math.max(p[0], q[0]) < s2 || Math.min(p[0], q[0]) > n2 || Math.max(p[1], q[1]) < w2 || Math.min(p[1], q[1]) > e2) continue;
+          for (let c = 1; c < b.length; c++) { const u = b[c - 1], v = b[c], o = (A2, B2, C2) => (B2[1] - A2[1]) * (C2[0] - A2[0]) - (B2[0] - A2[0]) * (C2[1] - A2[1]), d1 = o(p, q, u), d2 = o(p, q, v), d3 = o(u, v, p), d4 = o(u, v, q); if (d1 * d2 > 0 || d3 * d4 > 0 || d3 === d4) continue;
+            const t = d3 / (d3 - d4), gi = Math.floor(cx2(p) + (cx2(q) - cx2(p)) * t), gj = Math.floor(cy2(p) + (cy2(q) - cy2(p)) * t); for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const i = gi + di, j = gj + dj; if (i >= 0 && j >= 0 && i < W && j < H) gate[j * W + i] = 1; } } } }
+      for (const b of ovp.bar) line(b, 1, (k) => { if (!gate[k] && !block[k]) block[k] = 4; });
+      for (const b of ovp.cliff) line(b, 1, (k) => { if (!off[k] && !block[k]) block[k] = 4; });
+      for (const r of ovp.soft) if (r.length > 3) fillPoly(r, (k) => { if (!way[k] && !off[k] && !block[k]) block[k] = 4; }); }
     // Wasser: Flüsse, Kanäle und Wasserflächen sind nur auf Brücken/Furten oder Wegen über das Wasser passierbar, Bäche nur im Notfall
     for (let k = 0; k < N; k++) { if (river[k] === 2 || (block[k] === 2)) { if (bridge[k]) { block[k] = 0; } else block[k] = 1; } }   // nur echte Brücken/Furten (OSM brunnel), nicht Straßen am Ufer
     // Straßen und Bahn: gesperrt, Querung nur an echten Kreuzungen/Einmündungen (OSM-Knoten mit 3+ Ästen) oder über/unter Brücken
@@ -1281,10 +1307,11 @@ async function xcBuild() {
     for (let k = 0; k < N; k++) if (road[k] && !jct[k] && !bridge[k] && !block[k]) block[k] = 3;
     // Kosten je Zelle: steile Hänge und Wald gut, Wege meiden, Gebäude/Wasser/Klippen/außerhalb gesperrt
     { const ins2 = inside.slice(); for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const k = j * W + i; if (ins2[k] && (i === 0 || j === 0 || i === W - 1 || j === H - 1 || !ins2[k - 1] || !ins2[k + 1] || !ins2[k - W] || !ins2[k + W])) inside[k] = 0; } }   // 1 Zelle Abstand zum Rand
-    const cost = new Float32Array(N), interest = new Float32Array(N); let nOk = 0;
+    const cost = new Float32Array(N), interest = new Float32Array(N), slT = new Float32Array(N); let nOk = 0;
     for (let j = 1; j < H - 1; j++) for (let i = 1; i < W - 1; i++) { const k = j * W + i; if (!inside[k] || block[k]) { cost[k] = Infinity; continue; }
       const gx = (ele[k + 1] - ele[k - 1]) / (2 * C), gy = (ele[k + W] - ele[k - W]) / (2 * C), slope = Math.atan(Math.hypot(gx, gy)) * 180 / Math.PI;
-      if (slope > 38) { cost[k] = Infinity; continue; }
+      if (off[k]) { cost[k] = .1; nOk++; continue; }
+      if (slope > 38) { cost[k] = Infinity; continue; } slT[k] = Math.hypot(gx, gy);
       const sl = Math.max(0, Math.min(1, (slope - 6) / 22)); interest[k] = sl * (.5 + .5 * forest[k]);
       cost[k] = (way[k] === 2 ? 8 : 1) * (river[k] === 1 && !bridge[k] ? 25 : 1) * (1.6 - .6 * forest[k]) * (1 - .55 * hard * sl); nOk++; }
     for (let k = 0; k < N; k++) if (!cost[k]) cost[k] = Infinity;
@@ -1292,34 +1319,49 @@ async function xcBuild() {
     // Start: Kartenmitte, wenn in der Fläche, sonst die gute Zelle nahe dem Schwerpunkt
     const cell = (p) => [Math.floor((p[1] - w) * kx / C), Math.floor((n - p[0]) * ky / C)], okC = (i, j) => i >= 0 && j >= 0 && i < W && j < H && isFinite(cost[j * W + i]);
     const nearest = (i0, j0) => { for (let r = 0; r < Math.max(W, H); r++) for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) if ((Math.abs(di) === r || Math.abs(dj) === r) && okC(i0 + di, j0 + dj)) return [i0 + di, j0 + dj]; return null; };
-    { const lab = new Int32Array(N), sz = [0]; let best = 0;   // größtes zusammenhängendes Stück, das ohne verbotene Straßen-/Flussquerung erreichbar ist
+    const cen = [0, 0, 0]; { const lab = new Int32Array(N), sz = [0]; let best = 0;   // größtes zusammenhängendes Stück, das ohne verbotene Straßen-/Flussquerung erreichbar ist
       for (let k0 = 0; k0 < N; k0++) { if (lab[k0] || !isFinite(cost[k0])) continue; const id = sz.length, q = [k0]; lab[k0] = id; let c = 0;
         while (q.length) { const u = q.pop(), ui = u % W; c++; for (const v of [u - 1, u + 1, u - W, u + W, u - W - 1, u - W + 1, u + W - 1, u + W + 1]) if (v >= 0 && v < N && !lab[v] && isFinite(cost[v]) && Math.abs((v % W) - ui) <= 1) { lab[v] = id; q.push(v); } }
         sz.push(c); if (c > sz[best] || !best) best = id; }
-      for (let k = 0; k < N; k++) if (lab[k] !== best) cost[k] = Infinity; }
-    let c0 = ll(cv.clientWidth / 2, cv.clientHeight / 2); if (!xcInPoly(c0, poly)) { let a = 0, b = 0; for (const p of poly) { a += p[0]; b += p[1]; } c0 = [a / poly.length, b / poly.length]; }
-    const S = nearest(...cell(c0)); if (!S) throw new Error("Kein Startpunkt in der Fläche gefunden");
-    // Wegpunkte: rund um den Start auf interessanten Zellen, Ring-Radius aus der Wunschlänge
-    const Lm = km * 1000, R = Math.min(Lm / (2 * Math.PI) / 1.25 / C, Math.max(W, H)), nW = Math.max(3, Math.min(8, Math.round(km / 2.5) + 2)), wps = [S];
-    for (let q = 0; q < nW; q++) { const ang = q / nW * 2 * Math.PI, ci = S[0] + R * Math.cos(ang), cj = S[1] + R * Math.sin(ang), rs = Math.max(6, R * .45); let best = null, bs = -1;
-      for (let t = 0; t < 400; t++) { const i = Math.round(ci + (Math.random() * 2 - 1) * rs), j = Math.round(cj + (Math.random() * 2 - 1) * rs); if (!okC(i, j)) continue; const sc = interest[j * W + i] + .3 * forest[j * W + i] - .25 * Math.hypot(i - ci, j - cj) / rs; if (sc > bs) { bs = sc; best = [i, j]; } }
-      if (best && !wps.some((p) => Math.hypot(p[0] - best[0], p[1] - best[1]) < 5)) wps.push(best); }
-    wps.push(S); if (wps.length < 4) throw new Error("Fläche zu klein oder zu verbaut für eine Runde");
+      for (let k = 0; k < N; k++) if (lab[k] !== best) cost[k] = Infinity; else { cen[0] += k % W; cen[1] += Math.floor(k / W); cen[2]++; } cen[0] /= cen[2]; cen[1] /= cen[2]; }
+    // Offizielle Strecke zuerst: Teilstücke zu einer Kette reihen, alle ~60 m ein Wegpunkt
+    const Lm = km * 1000, tw = []; let Lo = 0;
+    if (offL.length) { const ls = offL.map((l) => l.map(cell).filter((c) => okC(c[0], c[1]))).filter((l) => l.length > 1), dd2 = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]), len = (l) => { let d = 0; for (let a = 1; a < l.length; a++) d += dd2(l[a], l[a - 1]); return d; };
+      ls.sort((p, q) => len(q) - len(p)); let chain = ls.length ? ls.shift().slice() : [];
+      while (ls.length) { const e2 = chain[chain.length - 1]; let bi = 0, bd = Infinity, rev = false; ls.forEach((l, i) => { const d0 = dd2(l[0], e2), d1 = dd2(l[l.length - 1], e2); if (d0 < bd) { bd = d0; bi = i; rev = false; } if (d1 < bd) { bd = d1; bi = i; rev = true; } }); const l = ls.splice(bi, 1)[0]; chain = chain.concat(rev ? l.reverse() : l); }
+      const stp = 60 / C; let acc = stp; for (let a = 0; a < chain.length && Lo * C < Lm; a++) { if (a) { const d = dd2(chain[a], chain[a - 1]); if (d < 400 / C) Lo += d; acc += d; } if (acc >= stp) { tw.push(chain[a]); acc = 0; } }
+      Lo *= C; if (Lo < 150 || tw.length < 3) { tw.length = 0; Lo = 0; } }
+    let S; if (tw.length) S = tw[0]; else { let c0 = ll(cv.clientWidth / 2, cv.clientHeight / 2); if (!xcInPoly(c0, poly)) { let a = 0, b = 0; for (const p of poly) { a += p[0]; b += p[1]; } c0 = [a / poly.length, b / poly.length]; }
+      S = nearest(...cell(c0)); if (!S) throw new Error("Kein Startpunkt in der Fläche gefunden"); }
     // A* auf dem Raster (8 Nachbarn), schon benutzte Zellen teurer
-    const used = new Float32Array(N), dist = new Float32Array(N), prev = new Int32Array(N), done = new Uint8Array(N); const D8 = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414]];
+    const hf = offL.length ? .1 : .4, used = new Float32Array(N), dist = new Float32Array(N), prev = new Int32Array(N), done = new Uint8Array(N); const D8 = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414]];
     const astar = (a, b) => { dist.fill(Infinity); done.fill(0); const sK = a[1] * W + a[0], tK = b[1] * W + b[0]; dist[sK] = 0; prev[sK] = -1; const hk = [], hv = [];
       const pushH = (k, v) => { let i = hk.length; hk.push(k); hv.push(v); while (i) { const p = (i - 1) >> 1; if (hk[p] <= k) break; hk[i] = hk[p]; hv[i] = hv[p]; i = p; } hk[i] = k; hv[i] = v; };
       const popH = () => { const v = hv[0], k = hk.pop(), x = hv.pop(); if (hk.length) { let i = 0; while (true) { let c = 2 * i + 1; if (c >= hk.length) break; if (c + 1 < hk.length && hk[c + 1] < hk[c]) c++; if (hk[c] >= k) break; hk[i] = hk[c]; hv[i] = hv[c]; i = c; } hk[i] = k; hv[i] = x; } return v; };
       pushH(0, sK); const bx = b[0], by = b[1];
       while (hk.length) { const u = popH(); if (done[u]) continue; done[u] = 1; if (u === tK) break; const ui = u % W, uj = (u - ui) / W;
         for (const [di, dj, dd] of D8) { const vi = ui + di, vj = uj + dj; if (vi < 0 || vj < 0 || vi >= W || vj >= H) continue; const v = vj * W + vi; if (done[v] || !isFinite(cost[v])) continue;
-          const climb = Math.abs(ele[v] - ele[u]) / (dd * C); const nd = dist[u] + dd * (cost[v] + used[v]) * (climb > .7 ? 4 : 1);   // über 35° Gefälle direkt bergauf/-ab: sehr teuer
-          if (nd < dist[v]) { dist[v] = nd; prev[v] = u; pushH(nd + Math.hypot(vi - bx, vj - by) * .4, v); } } }
+          const climb = Math.abs(ele[v] - ele[u]) / (dd * C), fo = off[v]; if (climb > 1 && !fo) continue;   // über 45° in Fahrtrichtung: nicht fahrbar
+          const sd = fo ? 0 : Math.sqrt(Math.max(0, slT[v] * slT[v] - climb * climb)); const nd = dist[u] + dd * (cost[v] + used[v]) * (climb > .7 && !fo ? 4 : 1) * (sd > .36 ? 1 + (sd - .36) * 6 : 1);   // über 35° direkt bergauf/-ab sehr teuer; Schrägfahrt am Steilhang (Seitenneigung > 20°) teuer
+          if (nd < dist[v]) { dist[v] = nd; prev[v] = u; pushH(nd + Math.hypot(vi - bx, vj - by) * hf, v); } } }
       if (!done[tK]) return null; const path = []; for (let u = tK; u !== -1; u = prev[u]) path.push(u); return path.reverse(); };
     st("Suche die Linie …"); await new Promise((r) => setTimeout(r, 0));
-    let cells = [];
-    for (let q = 0; q + 1 < wps.length; q++) { const p = astar(wps[q], wps[q + 1]); if (!p) continue; for (const k of p) used[k] += 1.5; cells = cells.concat(q ? p.slice(1) : p); }
-    if (cells.length < 10) throw new Error("Keine zusammenhängende Linie möglich – Fläche größer zeichnen");
+    // Runde: nach der offiziellen Strecke (falls vorhanden) ein Ring durch interessantes Gelände. Start liegt möglichst auf dem Ring (keine Stichstrecke), Radius wird auf die Wunschlänge nachgeregelt
+    const rem = Lm - Lo, rc = Math.sqrt(cen[2] / Math.PI), P0 = tw.length ? tw[tw.length - 1] : S, ring = !tw.length || rem > Math.max(600, .25 * Lm);
+    const plan = (R) => { const wps = tw.length ? tw.slice() : [S];
+      if (ring) { const nW = Math.max(3, Math.min(8, Math.round(rem / 2500) + 2)); let dx = cen[0] - P0[0], dy = cen[1] - P0[1]; const dl = Math.hypot(dx, dy); if (dl < 1) { dx = 1; dy = 0; } else { dx /= dl; dy /= dl; }
+        const t = Math.max(0, Math.min(R, dl + .9 * rc - R)), mi = P0[0] + t * dx, mj = P0[1] + t * dy, a0 = Math.atan2(-dy, -dx), rs = Math.max(4, R * .4);
+        for (let q = 0; q < nW; q++) { const ang = a0 + (q + .5) / nW * 2 * Math.PI, ci = mi + R * Math.cos(ang), cj = mj + R * Math.sin(ang); let best = null, bs = -1e9;
+          for (let t2 = 0; t2 < 400; t2++) { const i = Math.round(ci + (Math.random() * 2 - 1) * rs), j = Math.round(cj + (Math.random() * 2 - 1) * rs); if (!okC(i, j)) continue; const sc = interest[j * W + i] + .3 * forest[j * W + i] - .35 * Math.hypot(i - ci, j - cj) / rs; if (sc > bs) { bs = sc; best = [i, j]; } }
+          if (best && !wps.some((p) => Math.hypot(p[0] - best[0], p[1] - best[1]) < 5)) wps.push(best); } }
+      wps.push(S); if (wps.length < 4) return null; used.fill(0); let cells = [];
+      for (let q = 0; q + 1 < wps.length; q++) { const p = astar(wps[q], wps[q + 1]); if (!p) continue; for (const k of p) used[k] += off[k] ? .3 : 1.5; cells = cells.concat(cells.length ? p.slice(1) : p); }
+      let L = 0; for (let q = 1; q < cells.length; q++) L += (Math.abs(cells[q] - cells[q - 1]) === 1 || Math.abs(cells[q] - cells[q - 1]) === W) ? C : C * 1.414; return { cells, L }; };
+    let R = Math.max(4, Math.min(rem / (2 * Math.PI) / 1.25 / C, .8 * rc)), bestR = null;
+    for (let tr = 0; tr < 3; tr++) { const r = plan(R); if (!r) break; if (!bestR || Math.abs(r.L - Lm) < Math.abs(bestR.L - Lm)) bestR = r; if (!ring || Math.abs(r.L / Lm - 1) < .12) break;
+      const R2 = Math.max(4, Math.min(.8 * rc, R * Math.max(.5, Math.min(1.6, rem / Math.max(100, r.L - Lo))))); if (Math.abs(R2 - R) < 1) break; R = R2; await new Promise((r2) => setTimeout(r2, 0)); }
+    if (!bestR) throw new Error("Fläche zu klein oder zu verbaut für eine Runde");
+    const cells = bestR.cells;
     // in Koordinaten, glätten (Douglas-Peucker ~ 1 Zelle), Höhen dazu
     let pts = cells.map((k) => { const i = k % W, j = (k - i) / W, p = LL(i, j); return [+p[0].toFixed(6), +p[1].toFixed(6), Math.round(ele[k])]; });
     const clear = (i0, i1) => { const a = cells[i0], b = cells[i1], ax = a % W, ay = (a - ax) / W, bx = b % W, by = (b - bx) / W, n2 = Math.ceil(Math.hypot(bx - ax, by - ay) * 3) + 1;
@@ -1328,9 +1370,9 @@ async function xcBuild() {
       while (st3.length) { const [i0, i1] = st3.pop(); let md = 0, mi = -1; for (let i = i0 + 1; i < i1; i++) { const d = segDist(a[i], a[i0], a[i1]); if (d > md) { md = d; mi = i; } } if (mi >= 0 && (md > tol || !clear(i0, i1))) { keep[mi] = 1; st3.push([i0, mi], [mi, i1]); } }
       return a.filter((_, i) => keep[i]); };
     pts = dp(pts, C * .8);
-    let L = 0, wald = 0, steil = 0, onWay = 0, bach = 0, xq = 0; for (let q = 0; q < cells.length; q++) { const k = cells[q]; if (river[k] === 1 && !bridge[k]) bach++; if (road[k] && (q === 0 || !road[cells[q - 1]])) xq++; } XC.last = { cells, river, bridge, block, road, W, H, C, n, w, ky, kx }; for (let q = 1; q < cells.length; q++) { const k = cells[q], a = cells[q - 1], d = (Math.abs(k - a) === 1 || Math.abs(k - a) === W) ? C : C * 1.414; L += d; if (forest[k] > .5) wald += d; if (interest[k] > .4) steil += d; if (way[k] === 2) onWay += d; }
+    let L = 0, wald = 0, steil = 0, onWay = 0, bach = 0, xq = 0, onOff = 0; for (let q = 0; q < cells.length; q++) { const k = cells[q]; if (river[k] === 1 && !bridge[k]) bach++; if (road[k] && (q === 0 || !road[cells[q - 1]])) xq++; } XC.last = { cells, river, bridge, block, road, off, W, H, C, n, w, ky, kx, ovp: !!ovp }; for (let q = 1; q < cells.length; q++) { const k = cells[q], a = cells[q - 1], d = (Math.abs(k - a) === 1 || Math.abs(k - a) === W) ? C : C * 1.414; L += d; if (forest[k] > .5) wald += d; if (interest[k] > .4) steil += d; if (way[k] === 2) onWay += d; if (off[k]) onOff += d; }
     push(); E.pts = pts; E.wpts = []; E.name = `Querfeldein ${area.name} ${de(L / 1000, 1)} km`; E.saved = false; fit(); ui();
-    st(`${de(L / 1000, 1)} km · ${Math.round(wald / L * 100)} % Wald · ${Math.round(steil / L * 100)} % steil · ${Math.round(onWay / L * 100)} % auf Wegen${bach ? ` · ${bach > 3 ? "mehrere Bachquerungen" : "Bach wird gequert"} (ohne Brücke prüfen!)` : ""} · ${xq ? `${xq}× Straße an Kreuzung gequert` : "keine Straßenquerung"} · keine Fluss- oder Seequerung ohne Brücke – bleibt komplett in der Fläche`);
+    st(`${de(L / 1000, 1)} km · ${Math.round(wald / L * 100)} % Wald · ${Math.round(steil / L * 100)} % steil · ${Math.round(onWay / L * 100)} % auf Wegen${offL.length ? ` · ${Math.round(onOff / L * 100)} % offizielle Strecke` : ""}${ovp ? "" : " · Zäune/Felsen nicht geladen"}${bach ? ` · ${bach > 3 ? "mehrere Bachquerungen" : "Bach wird gequert"} (ohne Brücke prüfen!)` : ""} · ${xq ? `${xq}× Straße an Kreuzung gequert` : "keine Straßenquerung"} · keine Fluss- oder Seequerung ohne Brücke – bleibt komplett in der Fläche`);
   } catch (er) { st("Querfeldein: " + (er.message || er)); }
   XC.busy = false;
 }
