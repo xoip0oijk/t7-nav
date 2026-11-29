@@ -1284,13 +1284,14 @@ async function xcBuild() {
       for (const r of v.block) fillPoly(r, (k) => { block[k] = 1; });
       for (const r of v.water) fillPoly(r, (k) => { block[k] = 2; });
       for (const l of v.ways) { const id = l[0] + "" + l[l.length - 1]; if (seen.has(id)) continue; seen.add(id); const rd = XC_ROAD.test(l.k || "");
-        if (l.k === "raceway") offV.push(l); else { wayL.push(l); line(l, rd ? 2 : 1, (k) => { way[k] = 2; }); } if (l.br === "bridge" || l.br === "ford") line(l, 1, (k) => { bridge[k] = 1; });
+        if (l.k === "raceway") { line(l, 0, (k) => { off[k] = 1; }); let run = []; for (const p of l) { if (Math.floor(tX(p[1], 14)) === x && Math.floor(tY(p[0], 14)) === y) run.push(p); else { if (run.length > 1) offV.push(run); run = []; } } if (run.length > 1) offV.push(run); }   // Kachelrand-Überlappung abschneiden
+        else { wayL.push(l); line(l, rd ? 2 : 1, (k) => { way[k] = 2; }); } if (l.br === "bridge" || l.br === "ford") line(l, 1, (k) => { bridge[k] = 1; });
         if (rd && l.br !== "tunnel" && l.br !== "bridge") roadL.push(l);
         l.forEach((q, a) => { const key = q[0].toFixed(7) + "," + q[1].toFixed(7), o = nodes.get(key) || { d: 0, r: false, p: q }; o.d += (a === 0 || a === l.length - 1) ? 1 : 2; if (rd) o.r = true; nodes.set(key, o); }); }
       for (const l of v.rivers) { const id = "w" + l[0] + "" + l[l.length - 1]; if (seen.has(id)) continue; seen.add(id); const big = /^(river|canal)$/.test(l.k); line(l, big ? 2 : 1, (k) => { river[k] = Math.max(river[k], big ? 2 : 1); }); } }
     // Offizielle Strecken (Raceway/Motocross): bevorzugte Linie. Zäune/Mauern: nur dort offen, wo ein Weg sie kreuzt. Felskanten, Moor, Geröll: gesperrt
     if (ovp) for (const r of ovp.bld) { line(r, 0, (k) => { block[k] = 1; }); if (r.length > 3) fillPoly(r, (k) => { block[k] = 1; }); }
-    const offL = ovp && ovp.off.length ? ovp.off : offV; for (const l of offL) line(l, 0, (k) => { off[k] = 1; if (block[k] === 1) block[k] = 0; });
+    const offL = ovp && ovp.off.length ? ovp.off : offV; for (const l of offL) line(l, 0, (k) => { off[k] = 1; }); for (let k = 0; k < N; k++) if (off[k] && block[k] === 1) block[k] = 0;
     if (ovp) { const gate = new Uint8Array(N), cx2 = (p) => (p[1] - w) * kx / C, cy2 = (p) => (n - p[0]) * ky / C;
       for (const b of ovp.bar) { let s2 = 90, n2 = -90, w2 = 180, e2 = -180; for (const p of b) { s2 = Math.min(s2, p[0]); n2 = Math.max(n2, p[0]); w2 = Math.min(w2, p[1]); e2 = Math.max(e2, p[1]); }
         for (const l of wayL.concat(offL)) for (let a = 1; a < l.length; a++) { const p = l[a - 1], q = l[a]; if (Math.max(p[0], q[0]) < s2 || Math.min(p[0], q[0]) > n2 || Math.max(p[1], q[1]) < w2 || Math.min(p[1], q[1]) > e2) continue;
@@ -1331,9 +1332,10 @@ async function xcBuild() {
       for (const l of offL) { let run = []; for (const p of l) { const c = cell(p); if (okC(c[0], c[1])) run.push(p); else { if (run.length > 1) ls.push(run); run = []; } } if (run.length > 1) ls.push(run); }
       ls = ls.filter((l) => len(l) > 20).sort((p, q) => len(q) - len(p));
       if (ls.length) { pieces = [ls.shift()];
-        while (ls.length) { const h = pieces[0][0], e2 = pieces[pieces.length - 1], t = e2[e2.length - 1]; let bi = 0, bd = Infinity, md = 0;
-          ls.forEach((l, i) => { [mD(l[0], t), mD(l[l.length - 1], t), mD(l[l.length - 1], h), mD(l[0], h)].forEach((d, m) => { if (d < bd) { bd = d; bi = i; md = m; } }); });
-          const l = ls.splice(bi, 1)[0]; if (md === 0) pieces.push(l); else if (md === 1) pieces.push(l.reverse()); else if (md === 2) pieces.unshift(l); else pieces.unshift(l.reverse()); }
+        while (ls.length) { const h = pieces[0][0], e2 = pieces[pieces.length - 1], t = e2[e2.length - 1]; let bi = 0, bd = Infinity, md = 0, rot = 0;
+          ls.forEach((l, i) => { if (mD(l[0], l[l.length - 1]) < 1) { l.forEach((p, j) => { const d = mD(p, t); if (d < bd) { bd = d; bi = i; md = 4; rot = j; } }); return; }   // geschlossene Runde: am nächsten Punkt einsteigen
+            [mD(l[0], t), mD(l[l.length - 1], t), mD(l[l.length - 1], h), mD(l[0], h)].forEach((d, m) => { if (d < bd) { bd = d; bi = i; md = m; } }); });
+          const l = ls.splice(bi, 1)[0]; if (md === 4) pieces.push(l.slice(rot, l.length - 1).concat(l.slice(0, rot + 1))); else if (md === 0) pieces.push(l); else if (md === 1) pieces.push(l.reverse()); else if (md === 2) pieces.unshift(l); else pieces.unshift(l.reverse()); }
         const out = []; for (const l of pieces) { if (Lo >= Lm) break; const o = [l[0]]; for (let a = 1; a < l.length && Lo < Lm; a++) { Lo += mD(l[a], l[a - 1]); o.push(l[a]); } if (o.length > 1) out.push(o); } pieces = out; }
       if (Lo < 150) { pieces = []; Lo = 0; } }
     let S; if (pieces.length) S = cell(pieces[0][0]); else { let c0 = ll(cv.clientWidth / 2, cv.clientHeight / 2); if (!xcInPoly(c0, poly)) { let a = 0, b = 0; for (const p of poly) { a += p[0]; b += p[1]; } c0 = [a / poly.length, b / poly.length]; }
