@@ -69,6 +69,8 @@
   dialog h2 { margin: 0 0 10px; font-size: 17px; }
   .list { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow: auto; }
   .list button { text-align: left; }
+  .trcat { flex: 1 1 auto; padding: 8px 10px; font-size: 13px; opacity: .6; }
+  .trcat.on { opacity: 1; background: var(--acc); color: #fff; }
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: rgba(10,13,17,.94); color: #fff; padding: 10px 18px; border-radius: 99px; font-weight: 600; opacity: 0; transition: opacity .25s; pointer-events: none; z-index: 10; }
   @media (max-width: 820px) {
     .app { grid-template-columns: 1fr; grid-template-rows: auto minmax(55vh, 1fr) auto; height: auto; min-height: 100%; }
@@ -129,6 +131,7 @@
       <div style="grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
         <select class="b" id="trD" aria-label="Schwierigkeit"><option value="0">Schwierigkeit: alle</option><option value="1">ab S1</option><option value="2">ab S2</option><option value="3">ab S3</option></select>
         <select class="b" id="trH" aria-label="Höhenunterschied"><option value="0">Höhenunterschied: alle</option><option value="40">ab 40 m</option><option value="100">ab 100 m</option><option value="200">ab 200 m</option></select></div>
+      <div id="trCats" style="grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;margin-top:2px"></div>
       <button class="b" id="trReload" style="grid-column:1/-1">⟳ Hier Trails neu laden</button>
       <div id="trCount" class="keys" style="grid-column:1/-1"></div>
       <div id="trList" class="list" style="grid-column:1/-1;max-height:260px;overflow:auto"></div>
@@ -498,6 +501,7 @@ async function ofmPathsAlong(pts, corrM) {
 function sbDec5(s) { const out = []; let i = 0, la = 0, lo = 0; while (i < s.length) { for (const k of [0, 1]) { let sh = 0, r = 0, b; do { b = s.charCodeAt(i++) - 63; r |= (b & 31) << sh; sh += 5; } while (b >= 32); const d = r & 1 ? ~(r >> 1) : r >> 1; if (k) lo += d; else la += d; } out.push([la / 1e5, lo / 1e5]); } return out; }
 // Strava-Segmente (beliebt, oft genau die Trails, die Leute fahren) → Wege mit hohem Gewicht; steile Segmente zählen mehr
 async function sbMtbWays(s, w, n, e, progress) {
+  if (typeof TRF !== "undefined" && !sbCatOn("mtbw", TRF)) return [];   // ausgeschilderte Strecken sind oft Forstwege: nur wenn eingeschaltet
   try { progress("Suche ausgeschilderte MTB-Strecken …"); const rs = await wmtRoutes(s, w, n, e); const ways = [];
     for (const r of rs) for (const l of r.lines) { if (l.length < 2) continue; let len = 0; for (let i = 1; i < l.length; i++) len += sbDist(l[i - 1], l[i]); if (len < 300) continue;
       ways.push({ a: l[0], b: l[l.length - 1], m: l[Math.floor(l.length / 2)], len, mtbRoute: r.name, w: 4 + Math.min(2, len / 1500) }); }
@@ -749,7 +753,12 @@ const sbTrailW = (r) => [3, 4.5, 6, 8][Math.max(0, sbHcat(r))];
 const SB_ROUGH_COL = "#8d6e63", sbTrailCol = (r) => r.flow ? SB_INOF_COL : r.rough ? SB_ROUGH_COL : SB_DCOL(r.d);
 const sbTrailTxt = (r) => [r.d >= 0 ? "S" + r.d + (r.est ? "?" : "") : "", r.dh != null ? "↕ " + r.dh + " m" : "", r.grad ? "max " + r.grad + " %" : "", r.km ? String(r.km).replace(".", ",") + " km" : ""].filter(Boolean).join(" · ");
 // Filter (beide Editoren): {d: Mindest-Schwierigkeit, h: Mindest-Höhenunterschied}
-const sbTrailOk = (r, f) => !f || ((r.d >= (f.d || 0) || (r.flow && !f.d)) && (!f.h || (r.dh != null && r.dh >= f.h)));
+// Kategorien zum Ein-/Ausblenden: Trails mit Skala, Naturpfade, Flowtrails, raue Wirtschaftswege, Forst-/Wirtschaftswege mit Trail-Namen, ausgeschilderte MTB-Strecken
+const SB_CATS = [["skala", "Trails S1+"], ["nat", "Naturpfade S0"], ["flow", "Flowtrails / Bikepark"], ["rau", "Raue Wege"], ["weg", "Forst-/Wirtschaftswege"], ["mtbw", "Ausgeschilderte MTB-Strecken"]];
+const SB_CATS_DEF = { skala: true, nat: true, flow: true, rau: false, weg: false, mtbw: false };   // Standard: nur Trails abseits offizieller Wege
+const sbCat = (r) => r.flow ? "flow" : r.rough ? "rau" : r.track ? "weg" : r.d >= 1 ? "skala" : "nat";
+const sbCatOn = (k, f) => { const c = (f && f.c) || SB_CATS_DEF; return c[k] != null ? c[k] : SB_CATS_DEF[k]; };
+const sbTrailOk = (r, f) => !f || (sbCatOn(sbCat(r), f) && (r.d >= (f.d || 0) || (r.flow && !f.d)) && (!f.h || (r.dh != null && r.dh >= f.h)));
 // Kartenansicht: festes Raster aus 0,1°-Kacheln. Fehlende Kacheln der Ansicht werden in EINER Overpass-Abfrage geholt
 // (je 2×2 Kacheln, Mitte zuerst) und danach auf die Kacheln verteilt; jede Kachel wird 7 Tage gespeichert.
 // Misslingt die Abfrage, wird nach 15 s erneut versucht. Schon gesehene Gegenden erscheinen sofort.
@@ -809,7 +818,7 @@ function myTrailDel(i) { const a = myTrails(); a.splice(i, 1); localStorage.setI
 async function sbInofWays(api, s, w, n, e, progress) {
   let rs = []; try { if (api.overpass) { progress("Suche inoffizielle Trails & Flowtrails …"); rs = await inofTrails(api.overpass, s, w, n, e); } } catch (er) {}
   const ways = [];
-  for (const r of rs.concat(myTrails().map((m) => Object.assign({ own: true, d: 1 }, m)))) for (const l of r.lines) { if (l.length < 2) continue; let len = 0; for (let i = 1; i < l.length; i++) len += sbDist(l[i - 1], l[i]);
+  for (const r of rs.filter((x) => typeof TRF === "undefined" || sbCatOn(sbCat(x), TRF)).concat(myTrails().map((m) => Object.assign({ own: true, d: 1 }, m)))) for (const l of r.lines) { if (l.length < 2) continue; let len = 0; for (let i = 1; i < l.length; i++) len += sbDist(l[i - 1], l[i]);
     if (len < 120) continue; const mid = l[Math.floor(l.length / 2)]; if (mid[0] < s || mid[0] > n || mid[1] < w || mid[1] > e) continue;
     ways.push({ a: l[0], b: l[l.length - 1], m: mid, len, inof: r.name, w: 3 + (r.own ? 2 : 0) + (r.flow ? 1.5 : 0) - (r.rough ? 1.5 : 0) - (!r.own && r.d < 1 && r.est ? .8 : 0) + Math.max(0, r.d) * .7 + Math.min(1.5, len / 1500) + Math.min(2.5, (r.hm || 0) / 80) }); }
   return ways;
@@ -824,7 +833,7 @@ const SB_API = { route: (b) => fetch(VAL + "route", { method: "POST", body: JSON
   trace: (b) => fetch(VAL + "trace_attributes", { method: "POST", body: JSON.stringify(b) }).then((r) => r.ok ? r.json() : Promise.reject(new Error(r.status))), overpass: ovpFetch,
   height: (b) => fetch(VAL + "height", { method: "POST", body: JSON.stringify(b) }).then((r) => r.ok ? r.json() : Promise.reject(new Error(r.status))) };
 // Trail-Liste mit Filter (Schwierigkeit / Höhenunterschied) im Seitenfeld; antippen = hinzoomen
-const TRF = (() => { try { return JSON.parse(localStorage.getItem("t7trf") || "null") || { d: 0, h: 0 }; } catch (e) { return { d: 0, h: 0 }; } })();
+const TRF = (() => { try { const t = JSON.parse(localStorage.getItem("t7trf") || "null") || { d: 0, h: 0 }; t.c = Object.assign({}, SB_CATS_DEF, t.c2 || {}); return t; } catch (e) { return { d: 0, h: 0, c: Object.assign({}, SB_CATS_DEF) }; } })();
 let trListT = 0, trListKey = "";
 function trListUi(force) {
   if (!force && Date.now() - trListT < 1200) return; trListT = Date.now(); const L = $("trList"); if (!L) return;
@@ -863,7 +872,7 @@ function drawMtbW(g, w, h) {
   INOFV.height = SB_API.height; MTBW.inof = inofView(ovpFetch, a[0], a[1], b[0], b[1], () => { E.dirty = true; if (!INOFV.busy && MTBW.wantToast && INOFV.msg) { MTBW.wantToast = false; toast(INOFV.msg); } }); trListUi();
   const im = inofMsg(); if (im) { g.save(); g.font = "800 13px Inter, sans-serif"; g.textAlign = "right"; const tw = g.measureText(im).width; g.fillStyle = "rgba(0,0,0,.7)"; g.fillRect(w - tw - 22, 10, tw + 14, 24); g.fillStyle = "#fff"; g.fillText(im, w - 15, 27); g.restore(); E.dirty = true; }
   drawTrailsW(g, w, h, MTBW.inof.filter((r) => sbTrailOk(r, TRF)).map((r) => Object.assign({ col: sbTrailCol(r), w: sbTrailW(r), lab: (r.flow ? "🌀 " : "") + r.name + (r.dh != null ? " · ↕" + r.dh + " m" : "") }, r)).concat(myTrails().map((r) => Object.assign({ col: SB_OWN_COL, lab: "★ " + r.name }, r))));
-  const rs = MTBW.routes; if (!rs.length) return; g.save(); g.lineJoin = "round"; g.lineCap = "round";
+  const rs = sbCatOn("mtbw", TRF) ? MTBW.routes : []; if (!rs.length) return; g.save(); g.lineJoin = "round"; g.lineCap = "round";
   for (const pass of [0, 1]) { g.beginPath(); for (const r of rs) for (const l of r.lines) l.forEach((p, k) => { const [x, y] = scr(p); k ? g.lineTo(x, y) : g.moveTo(x, y); }); g.strokeStyle = pass ? SB_MTB_COL : "rgba(255,255,255,.9)"; g.lineWidth = pass ? 4 : 7; g.stroke(); }
   if (E.z >= 12) { g.font = "800 12px Inter, sans-serif"; g.textAlign = "center"; for (const r of rs) { const l = r.lines[Math.floor(r.lines.length / 2)]; if (!l) continue; const [x, y] = scr(l[Math.floor(l.length / 2)]); if (x < 0 || y < 0 || x > w || y > h) continue; const t = "🚵 " + (r.ref ? r.ref + " · " : "") + r.name; g.lineWidth = 3.5; g.strokeStyle = "#fff"; g.strokeText(t, x, y - 9); g.fillStyle = "#b0005e"; g.fillText(t, x, y - 9); } }
   g.restore();
@@ -940,7 +949,7 @@ function ui() {
   $("attr").textContent = LAYERS[E.layer].attr;
   $("snap").textContent = !E.snap ? "🧲 An Wege: aus" : E.mode === "road" ? "🧲 Straße" : E.mode === "single" ? "🧲 Singletrail" : "🧲 Offroad"; $("snap").classList.toggle("snapon", E.snap); $("snap").classList.toggle("offroad", E.snap && E.mode === "offroad"); $("snap").classList.toggle("sgl", E.snap && E.mode === "single"); $("snapAll").disabled = E.pts.length < 2;
   $("obst").textContent = E.obst ? "⛩ Tore & Furten: an" : "⛩ Tore & Furten: aus";
-  $("mtbr").textContent = E.mtb ? "🚵 MTB-Strecken + inoffizielle Trails: an" : "🚵 MTB-Strecken: aus"; $("mtbr").classList.toggle("mtbon", E.mtb);
+  $("mtbr").textContent = E.mtb ? "🚵 Trails: an (Auswahl unten)" : "🚵 Trails: aus"; $("mtbr").classList.toggle("mtbon", E.mtb);
   $("single").innerHTML = E.single ? `🥾 Singletracks: an<br><small style="font-weight:600">${SB_DLEG}</small>` : "🥾 Singletracks: aus"; $("single").classList.toggle("singleon", E.single);
   $("undo").disabled = !E.undo.length; $("redo").disabled = !E.redo.length; $("save").disabled = E.pts.length < 2 && !E.wpts.length;
   try { localStorage.setItem("t7gpxed", JSON.stringify({ mtb: E.mtb, single: E.single, mode: E.mode, snap: E.snap, obst: E.obst, pts: E.pts, wpts: E.wpts, name: E.name, layer: E.layer, z: E.z, c: ll(cv.clientWidth / 2, cv.clientHeight / 2) })); } catch (e) {}
@@ -959,8 +968,13 @@ setTimeout(myTrailsUi, 0);
 $("helpBtn").onclick = () => $("help").showModal(); $("helpX").onclick = () => $("help").close();
 if (!localStorage.getItem("t7helpSeen")) { localStorage.setItem("t7helpSeen", "1"); setTimeout(() => $("help").showModal(), 600); }   // beim ersten Öffnen einmal zeigen
 $("trD").value = TRF.d; $("trH").value = TRF.h;
+function trCatsUi() {
+  $("trCats").innerHTML = SB_CATS.map(([k, t]) => `<button type="button" class="b trcat${TRF.c[k] ? " on" : ""}" data-k="${k}" aria-pressed="${!!TRF.c[k]}">${TRF.c[k] ? "✓ " : ""}${t}</button>`).join("");
+  $("trCats").querySelectorAll("button").forEach((b) => b.onclick = () => { const k = b.dataset.k; TRF.c[k] = !TRF.c[k]; TRF.c2 = TRF.c; localStorage.setItem("t7trf", JSON.stringify(TRF)); trCatsUi(); E.dirty = true; trListUi(true); toast(`${SB_CATS.find((x) => x[0] === k)[1]}: ${TRF.c[k] ? "an" : "aus"}`); });
+}
+trCatsUi();
 $("trReload").onclick = () => { if (E.z < 10) return toast("Erst näher heranzoomen (ab Zoom 10)"); const a = ll(0, cv.clientHeight), b = ll(cv.clientWidth, 0); inofReload(a[0], a[1], b[0], b[1]); MTBW.box = null; MTBW.t = 0; MTBW.inof = []; MTBW.wantToast = true; E.mtb = true; ui(); E.dirty = true; trListUi(true); toast("Lade Trails im Ausschnitt neu …"); };
-$("trD").onchange = $("trH").onchange = () => { TRF.d = +$("trD").value; TRF.h = +$("trH").value; localStorage.setItem("t7trf", JSON.stringify(TRF)); E.dirty = true; trListUi(true); };
+$("trD").onchange = $("trH").onchange = () => { TRF.d = +$("trD").value; TRF.h = +$("trH").value; TRF.c2 = TRF.c; localStorage.setItem("t7trf", JSON.stringify(TRF)); E.dirty = true; trListUi(true); };
 $("mtbr").onclick = () => { E.mtb = !E.mtb; ui(); toast(E.mtb ? "Ausgeschilderte MTB-Strecken pink (ab Zoom 10)" : "MTB-Strecken ausgeblendet"); };
 { let open = false; const lg = $("legend"); lg.onclick = (e) => { e.stopPropagation(); open = !open; lg.innerHTML = open ? "<b>Legende ✕</b>" + sbLegendHtml() : "<b>☰ Legende</b>"; }; lg.addEventListener("pointerdown", (e) => e.stopPropagation()); }
 $("single").onclick = () => { E.single = !E.single; ui(); toast(E.single ? "Singletracks orange ab Zoom 13 – Achtung: in Deutschland für Motorräder meist verboten" : "Singletracks ausgeblendet"); }; $("obst").onclick = () => { E.obst = !E.obst; ui(); };
