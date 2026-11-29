@@ -177,7 +177,9 @@
       <div id="myTr" style="grid-column:1/-1;display:flex;flex-direction:column;gap:4px"></div>
       <div style="grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
         <select class="b" id="trD" aria-label="Schwierigkeit"><option value="0">Schwierigkeit: alle</option><option value="1">ab S1</option><option value="2">ab S2</option><option value="3">ab S3</option></select>
-        <select class="b" id="trH" aria-label="Höhenunterschied"><option value="0">Höhenunterschied: alle</option><option value="40">ab 40 m</option><option value="100">ab 100 m</option><option value="200">ab 200 m</option></select></div>
+        <select class="b" id="trH" aria-label="Höhenunterschied"><option value="0">Höhenunterschied: alle</option><option value="40">ab 40 m</option><option value="100">ab 100 m</option><option value="200">ab 200 m</option></select>
+        <label class="b" style="display:flex;align-items:center;gap:6px;padding:6px 10px">Mindestlänge <input id="trL" type="number" inputmode="numeric" min="0" step="50" style="width:70px;border:0;border-radius:6px;padding:4px 6px;background:var(--tile);color:var(--fg);font:700 14px Inter,sans-serif"> m</label>
+        <select class="b" id="trO" aria-label="Anteil auf offiziellen Wegen"><option value="0.1">Querfeldein: max 10 % auf Wegen</option><option value="0.25">max 25 % auf Wegen</option><option value="0.5">max 50 % auf Wegen</option><option value="1">auch entlang von Wegen</option></select></div>
       <div id="trCats" style="grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;margin-top:2px"></div>
       <button class="b" id="trReload" style="grid-column:1/-1">⟳ Hier Trails neu laden</button>
       <div id="trCount" class="keys" style="grid-column:1/-1"></div>
@@ -509,9 +511,16 @@ async function ofmTile(z, x, y) {
   const key = z + "/" + x + "/" + y; if (OFM.tiles.has(key)) return OFM.tiles.get(key);
   if (!OFM.url) { const tj = await (await fetch("https://tiles.openfreemap.org/planet")).json(); OFM.url = tj.tiles[0]; }
   const buf = await (await fetch(OFM.url.replace("{z}", z).replace("{x}", x).replace("{y}", y))).arrayBuffer();
-  const out = []; const n = 2 ** z;
+  const out = []; const n = 2 ** z; out.off = [];   // out.off: Linien offizieller Wege (für „querfeldein“-Filter)
+  const dec = (F, L) => { let cx = 0, cy = 0, i = 0, line = null; const lines = [];
+    while (i < F.geom.length) { const cmd = F.geom[i] & 7, cnt = F.geom[i] >> 3; i++;
+      for (let c = 0; c < cnt; c++) { if (cmd === 7) break; const dx = F.geom[i++], dy = F.geom[i++]; cx += (dx >> 1) ^ -(dx & 1); cy += (dy >> 1) ^ -(dy & 1);
+        const wx = (x + cx / L.extent) / n, wy = (y + cy / L.extent) / n, p = [Math.atan(Math.sinh(Math.PI * (1 - 2 * wy))) * 180 / Math.PI, wx * 360 - 180];
+        if (cmd === 1) { line = [p]; lines.push(line); } else if (cmd === 2 && line) line.push(p); } }
+    return lines; };
   for (const L of mvtRead(buf)) { if (L.name !== "transportation") continue;
     for (const F of L.feats) { if (F.type !== 2) continue; const tg = {}; for (let i = 0; i < F.tags.length; i += 2) tg[L.keys[F.tags[i]]] = L.vals[F.tags[i + 1]];
+      if (/^(track|minor|service|tertiary|secondary|primary|trunk|motorway|busway|raceway)$/.test(tg.class || "") || (tg.class === "path" && (tg.surface === "paved" || /^(cycleway|pedestrian)$/.test(tg.subclass || "")))) { for (const l of dec(F, L)) if (l.length > 1) out.off.push(l); continue; }
       // Flowtrails sind oft als Radweg (cycleway, leisure=track) eingetragen: mit MTB-Skala und unbefestigt zählen sie mit
       const mtbT = tg.mtb_scale != null && tg.mtb_scale !== "";
       if (tg.class !== "path" || !(/^(path|bridleway)$/.test(tg.subclass || "path") || (mtbT && /^(cycleway|footway)$/.test(tg.subclass)) || (tg.subclass === "footway" && tg.surface === "unpaved"))) continue;   // unbefestigte Fußwege sind im Wald oft Pfade
@@ -777,6 +786,27 @@ async function inofFetch(overpass, s, w, n, e) {
     g.name = g.flow ? "Flowtrail S" + g.d : g.rough ? "Rauer Weg" : g.d < 1 ? "Naturpfad" + (g.est ? " S0?" : " S0") : "Trail S" + g.d + (g.est ? "?" : ""); out.push(g); }
   return out;
 }
+// ---- Anteil eines Trails, der auf/entlang offizieller Wege verläuft (Wirtschaftswege, Straßen, Asphalt) → r.off (0…1)
+const OFFG = new Map();   // je Kachel: Raster (≈ 40 m) mit Segmenten offizieller Wege
+function offGrid(key, lines) { let g = OFFG.get(key); if (g) return g; g = new Map(); const C = .00036;
+  for (const l of lines) for (let i = 1; i < l.length; i++) { const a = l[i - 1], b = l[i], y0 = Math.floor(Math.min(a[0], b[0]) / C) - 1, y1 = Math.floor(Math.max(a[0], b[0]) / C) + 1, x0 = Math.floor(Math.min(a[1], b[1]) / C) - 1, x1 = Math.floor(Math.max(a[1], b[1]) / C) + 1;
+    if ((y1 - y0) * (x1 - x0) > 400) continue; for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const k = y * 1e6 + x; let s = g.get(k); if (!s) g.set(k, s = []); s.push(a, b); } }
+  OFFG.set(key, g); if (OFFG.size > 300) OFFG.delete(OFFG.keys().next().value); return g; }
+function segDist(p, a, b) { const k = Math.cos(p[0] * Math.PI / 180), ax = (a[1] - p[1]) * k, ay = a[0] - p[0], bx = (b[1] - p[1]) * k, by = b[0] - p[0], dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+  let t = L ? -(ax * dx + ay * dy) / L : 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(ax + t * dx, ay + t * dy) * 111320; }
+async function offShare(list) {
+  const Z = 14, N = 2 ** Z, tx = (lon) => Math.floor((lon + 180) / 360 * N), ty = (lat) => Math.floor((1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * N);
+  const samp = new Map(), need = new Set();
+  for (const r of list) { const pts = []; for (const l of r.lines) { let acc = 0; pts.push(l[0]); for (let i = 1; i < l.length; i++) { const d = sbDist(l[i - 1], l[i]); acc += d; if (acc >= 20) { const n = Math.floor(acc / 20); for (let k = 1; k <= n; k++) { const f = 1 - (acc - 20 * k) / d; pts.push([l[i - 1][0] + (l[i][0] - l[i - 1][0]) * f, l[i - 1][1] + (l[i][1] - l[i - 1][1]) * f]); } acc -= 20 * n; } } }
+    samp.set(r, pts); for (const p of pts) need.add(tx(p[1]) + "/" + ty(p[0])); }
+  const keys = [...need]; for (let i = 0; i < keys.length; i += 6) await Promise.all(keys.slice(i, i + 6).map((k) => { const [x, y] = k.split("/").map(Number); return ofmTile(Z, x, y).catch(() => null); }));
+  const C = .00036;
+  for (const [r, pts] of samp) { let on = 0, n = 0;
+    for (const p of pts) { const k = tx(p[1]) + "/" + ty(p[0]), t = OFM.tiles.get(Z + "/" + k); if (!t) continue; n++;
+      const s = offGrid(k, t.off || []).get(Math.floor(p[0] / C) * 1e6 + Math.floor(p[1] / C)); if (!s) continue;
+      for (let i = 0; i < s.length; i += 2) if (segDist(p, s[i], s[i + 1]) < 12) { on++; break; } }
+    r.off = n ? +(on / n).toFixed(2) : null; }
+}
 // ---- Höhenunterschied je Trail (Valhalla-Höhendienst, gebündelt): dh = höchster − tiefster Punkt, hm = Höhenmeter am Stück
 // (größere Summe aus Auf- und Abstieg, weil die Fahrrichtung offen ist), grad = steilstes Stück in % (über ≥ 60 m gemittelt)
 function inofSample(r) { const out = []; for (const l of r.lines) { const pts = [l[0]]; let acc = 0; for (let i = 1; i < l.length; i++) { acc += sbDist(l[i - 1], l[i]); if (acc >= 35 || i === l.length - 1) { pts.push(l[i]); acc = 0; } }
@@ -798,14 +828,14 @@ const SB_HCAT = [[0, "flach (< 40 m)"], [40, "mittel (40–100 m)"], [100, "viel
 const sbHcat = (r) => r.dh == null ? -1 : r.dh >= 200 ? 3 : r.dh >= 100 ? 2 : r.dh >= 40 ? 1 : 0;
 const sbTrailW = (r) => [3, 4.5, 6, 8][Math.max(0, sbHcat(r))];
 const SB_ROUGH_COL = "#8d6e63", sbTrailCol = (r) => r.flow ? SB_INOF_COL : r.rough ? SB_ROUGH_COL : SB_DCOL(r.d);
-const sbTrailTxt = (r) => [r.d >= 0 ? "S" + r.d + (r.est ? "?" : "") : "", r.dh != null ? "↕ " + r.dh + " m" : "", r.grad ? "max " + r.grad + " %" : "", r.km ? String(r.km).replace(".", ",") + " km" : ""].filter(Boolean).join(" · ");
+const sbTrailTxt = (r) => [r.d >= 0 ? "S" + r.d + (r.est ? "?" : "") : "", r.dh != null ? "↕ " + r.dh + " m" : "", r.grad ? "max " + r.grad + " %" : "", r.km ? String(r.km).replace(".", ",") + " km" : "", r.off != null ? Math.round(r.off * 100) + " % auf Wegen" : ""].filter(Boolean).join(" · ");
 // Filter (beide Editoren): {d: Mindest-Schwierigkeit, h: Mindest-Höhenunterschied}
 // Kategorien zum Ein-/Ausblenden: Trails mit Skala, Naturpfade, Flowtrails, raue Wirtschaftswege, Forst-/Wirtschaftswege mit Trail-Namen, ausgeschilderte MTB-Strecken
 const SB_CATS = [["skala", "Trails S1+"], ["nat", "Naturpfade S0"], ["flow", "Flowtrails / Bikepark"], ["rau", "Raue Wege"], ["weg", "Forst-/Wirtschaftswege"], ["mtbw", "Ausgeschilderte MTB-Strecken"]];
 const SB_CATS_DEF = { skala: true, nat: true, flow: true, rau: false, weg: false, mtbw: false };   // Standard: nur Trails abseits offizieller Wege
 const sbCat = (r) => r.flow ? "flow" : r.rough ? "rau" : r.track ? "weg" : r.d >= 1 ? "skala" : "nat";
 const sbCatOn = (k, f) => { const c = (f && f.c) || SB_CATS_DEF; return c[k] != null ? c[k] : SB_CATS_DEF[k]; };
-const sbTrailOk = (r, f) => !f || (sbCatOn(sbCat(r), f) && (r.d >= (f.d || 0) || (r.flow && !f.d)) && (!f.h || (r.dh != null && r.dh >= f.h)));
+const sbTrailOk = (r, f) => !f || (sbCatOn(sbCat(r), f) && (!f.minL || (r.km || 0) * 1000 >= f.minL) && (f.off == null || f.off >= 1 || r.flow || r.off == null || r.off <= f.off) && (r.d >= (f.d || 0) || (r.flow && !f.d)) && (!f.h || (r.dh != null && r.dh >= f.h)));
 // Kartenansicht: festes Raster aus 0,1°-Kacheln. Fehlende Kacheln der Ansicht werden in EINER Overpass-Abfrage geholt
 // (je 2×2 Kacheln, Mitte zuerst) und danach auf die Kacheln verteilt; jede Kachel wird 7 Tage gespeichert.
 // Misslingt die Abfrage, wird nach 15 s erneut versucht. Schon gesehene Gegenden erscheinen sofort.
@@ -843,6 +873,10 @@ function inofView(overpass, s, w, n, e, onUpd) {
     if (k) { INOFV.hbusy = true; const c = INOFV.cells.get(k) || [];
       inofHeights(INOFV.height, c).then(() => { try { localStorage.setItem("inofc5" + k, JSON.stringify({ t: Date.now(), r: c })); } catch (er) {} })
         .catch(() => { INOFV.hretry = Date.now() + 20000; }).finally(() => { INOFV.hbusy = false; onUpd && onUpd(); }); } }
+  if (!INOFV.obusy && Date.now() > (INOFV.oretry || 0)) { const k = [...new Set(out.filter((r) => r.off === undefined && !r.rough).map((r) => r._c))].find(Boolean);
+    if (k) { INOFV.obusy = true; const c = (INOFV.cells.get(k) || []).filter((r) => r.off === undefined && !r.rough);
+      offShare(c).then(() => { try { localStorage.setItem("inofc5" + k, JSON.stringify({ t: Date.now(), r: INOFV.cells.get(k) || [] })); } catch (er) {} })
+        .catch(() => { INOFV.oretry = Date.now() + 20000; }).finally(() => { INOFV.obusy = false; onUpd && onUpd(); }); } }
   return out;
 }
 // Statuszeile für die Karte: lädt / wartet (mit Countdown) / kurz „N Trails geladen“; leer = nichts anzeigen
@@ -865,7 +899,7 @@ function myTrailDel(i) { const a = myTrails(); a.splice(i, 1); localStorage.setI
 async function sbInofWays(api, s, w, n, e, progress) {
   let rs = []; try { if (api.overpass) { progress("Suche inoffizielle Trails & Flowtrails …"); rs = await inofTrails(api.overpass, s, w, n, e); } } catch (er) {}
   const ways = [];
-  for (const r of rs.filter((x) => typeof TRF === "undefined" || sbCatOn(sbCat(x), TRF)).concat(myTrails().map((m) => Object.assign({ own: true, d: 1 }, m)))) for (const l of r.lines) { if (l.length < 2) continue; let len = 0; for (let i = 1; i < l.length; i++) len += sbDist(l[i - 1], l[i]);
+  for (const r of rs.filter((x) => typeof TRF === "undefined" || sbTrailOk(x, TRF)).concat(myTrails().map((m) => Object.assign({ own: true, d: 1 }, m)))) for (const l of r.lines) { if (l.length < 2) continue; let len = 0; for (let i = 1; i < l.length; i++) len += sbDist(l[i - 1], l[i]);
     if (len < 120) continue; const mid = l[Math.floor(l.length / 2)]; if (mid[0] < s || mid[0] > n || mid[1] < w || mid[1] > e) continue;
     ways.push({ a: l[0], b: l[l.length - 1], m: mid, len, inof: r.name, w: 3 + (r.own ? 2 : 0) + (r.flow ? 1.5 : 0) - (r.rough ? 1.5 : 0) - (!r.own && r.d < 1 && r.est ? .8 : 0) + Math.max(0, r.d) * .7 + Math.min(1.5, len / 1500) + Math.min(2.5, (r.hm || 0) / 80) }); }
   return ways;
@@ -880,7 +914,7 @@ const SB_API = { route: (b) => fetch(VAL + "route", { method: "POST", body: JSON
   trace: (b) => fetch(VAL + "trace_attributes", { method: "POST", body: JSON.stringify(b) }).then((r) => r.ok ? r.json() : Promise.reject(new Error(r.status))), overpass: ovpFetch,
   height: (b) => fetch(VAL + "height", { method: "POST", body: JSON.stringify(b) }).then((r) => r.ok ? r.json() : Promise.reject(new Error(r.status))) };
 // Trail-Liste mit Filter (Schwierigkeit / Höhenunterschied) im Seitenfeld; antippen = hinzoomen
-const TRF = (() => { try { const t = JSON.parse(localStorage.getItem("t7trf") || "null") || { d: 0, h: 0 }; t.c = Object.assign({}, SB_CATS_DEF, t.c2 || {}); return t; } catch (e) { return { d: 0, h: 0, c: Object.assign({}, SB_CATS_DEF) }; } })();
+const TRF = (() => { try { const t = JSON.parse(localStorage.getItem("t7trf") || "null") || { d: 0, h: 0 }; t.c = Object.assign({}, SB_CATS_DEF, t.c2 || {}); if (t.minL == null) t.minL = 300; if (t.off == null) t.off = .1; return t; } catch (e) { return { d: 0, h: 0, minL: 300, off: .1, c: Object.assign({}, SB_CATS_DEF) }; } })();
 let trListT = 0, trListKey = "";
 function trListUi(force) {
   if (!force && Date.now() - trListT < 1200) return; trListT = Date.now(); const L = $("trList"); if (!L) return;
@@ -1036,14 +1070,14 @@ $("myTrSave").onclick = () => { if (E.pts.length < 2) return toast("Erst den Tra
 setTimeout(myTrailsUi, 0);
 $("helpBtn").onclick = () => $("help").showModal(); $("helpX").onclick = () => $("help").close();
 if (!localStorage.getItem("t7helpSeen")) { localStorage.setItem("t7helpSeen", "1"); setTimeout(() => $("help").showModal(), 600); }   // beim ersten Öffnen einmal zeigen
-$("trD").value = TRF.d; $("trH").value = TRF.h;
+$("trD").value = TRF.d; $("trH").value = TRF.h; $("trL").value = TRF.minL; $("trO").value = String(TRF.off);
 function trCatsUi() {
   $("trCats").innerHTML = SB_CATS.map(([k, t]) => `<button type="button" class="b trcat${TRF.c[k] ? " on" : ""}" data-k="${k}" aria-pressed="${!!TRF.c[k]}">${TRF.c[k] ? "✓ " : ""}${t}</button>`).join("");
   $("trCats").querySelectorAll("button").forEach((b) => b.onclick = () => { const k = b.dataset.k; TRF.c[k] = !TRF.c[k]; TRF.c2 = TRF.c; localStorage.setItem("t7trf", JSON.stringify(TRF)); trCatsUi(); E.dirty = true; trListUi(true); toast(`${SB_CATS.find((x) => x[0] === k)[1]}: ${TRF.c[k] ? "an" : "aus"}`); });
 }
 trCatsUi();
 $("trReload").onclick = () => { if (E.z < 10) return toast("Erst näher heranzoomen (ab Zoom 10)"); const a = ll(0, cv.clientHeight), b = ll(cv.clientWidth, 0); inofReload(a[0], a[1], b[0], b[1]); MTBW.box = null; MTBW.t = 0; MTBW.inof = []; MTBW.wantToast = true; E.mtb = true; ui(); E.dirty = true; trListUi(true); toast("Lade Trails im Ausschnitt neu …"); };
-$("trD").onchange = $("trH").onchange = () => { TRF.d = +$("trD").value; TRF.h = +$("trH").value; TRF.c2 = TRF.c; localStorage.setItem("t7trf", JSON.stringify(TRF)); E.dirty = true; trListUi(true); };
+$("trD").onchange = $("trH").onchange = $("trL").onchange = $("trO").onchange = () => { TRF.d = +$("trD").value; TRF.h = +$("trH").value; TRF.minL = Math.max(0, +$("trL").value || 0); TRF.off = +$("trO").value; TRF.c2 = TRF.c; localStorage.setItem("t7trf", JSON.stringify(TRF)); E.dirty = true; trListUi(true); };
 $("mtbr").onclick = () => { E.mtb = !E.mtb; ui(); toast(E.mtb ? "Ausgeschilderte MTB-Strecken pink (ab Zoom 10)" : "MTB-Strecken ausgeblendet"); };
 { let open = false; const lg = $("legend"); lg.onclick = (e) => { e.stopPropagation(); open = !open; lg.innerHTML = open ? "<b>Legende ✕</b>" + sbLegendHtml() : "<b>☰ Legende</b>"; }; lg.addEventListener("pointerdown", (e) => e.stopPropagation()); }
 $("single").onclick = () => { E.single = !E.single; ui(); toast(E.single ? "Singletracks orange ab Zoom 13 – Achtung: in Deutschland für Motorräder meist verboten" : "Singletracks ausgeblendet"); }; $("obst").onclick = () => { E.obst = !E.obst; ui(); };
