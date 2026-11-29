@@ -1,0 +1,4 @@
+tests/out/
+*.pem
+*.apk
+tests/out-tester/
