@@ -1325,14 +1325,18 @@ async function xcBuild() {
         while (q.length) { const u = q.pop(), ui = u % W; c++; for (const v of [u - 1, u + 1, u - W, u + W, u - W - 1, u - W + 1, u + W - 1, u + W + 1]) if (v >= 0 && v < N && !lab[v] && isFinite(cost[v]) && Math.abs((v % W) - ui) <= 1) { lab[v] = id; q.push(v); } }
         sz.push(c); if (c > sz[best] || !best) best = id; }
       for (let k = 0; k < N; k++) if (lab[k] !== best) cost[k] = Infinity; else { cen[0] += k % W; cen[1] += Math.floor(k / W); cen[2]++; } cen[0] /= cen[2]; cen[1] /= cen[2]; }
-    // Offizielle Strecke zuerst: Teilstücke zu einer Kette reihen, alle ~60 m ein Wegpunkt
-    const Lm = km * 1000, tw = []; let Lo = 0;
-    if (offL.length) { const ls = offL.map((l) => l.map(cell).filter((c) => okC(c[0], c[1]))).filter((l) => l.length > 1), dd2 = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]), len = (l) => { let d = 0; for (let a = 1; a < l.length; a++) d += dd2(l[a], l[a - 1]); return d; };
-      ls.sort((p, q) => len(q) - len(p)); let chain = ls.length ? ls.shift().slice() : [];
-      while (ls.length) { const e2 = chain[chain.length - 1]; let bi = 0, bd = Infinity, rev = false; ls.forEach((l, i) => { const d0 = dd2(l[0], e2), d1 = dd2(l[l.length - 1], e2); if (d0 < bd) { bd = d0; bi = i; rev = false; } if (d1 < bd) { bd = d1; bi = i; rev = true; } }); const l = ls.splice(bi, 1)[0]; chain = chain.concat(rev ? l.reverse() : l); }
-      const stp = 60 / C; let acc = stp; for (let a = 0; a < chain.length && Lo * C < Lm; a++) { if (a) { const d = dd2(chain[a], chain[a - 1]); if (d < 400 / C) Lo += d; acc += d; } if (acc >= stp) { tw.push(chain[a]); acc = 0; } }
-      Lo *= C; if (Lo < 150 || tw.length < 3) { tw.length = 0; Lo = 0; } }
-    let S; if (tw.length) S = tw[0]; else { let c0 = ll(cv.clientWidth / 2, cv.clientHeight / 2); if (!xcInPoly(c0, poly)) { let a = 0, b = 0; for (const p of poly) { a += p[0]; b += p[1]; } c0 = [a / poly.length, b / poly.length]; }
+    // Offizielle Strecke zuerst: ihre echte OSM-Linie wird direkt übernommen (Teilstücke zu einer Kette gereiht); nur Lücken und der Rest laufen über das Raster
+    const Lm = km * 1000, mD = (p, q) => Math.hypot((p[0] - q[0]) * ky, (p[1] - q[1]) * kx); let pieces = [], Lo = 0;
+    if (offL.length) { let ls = []; const len = (l) => { let d = 0; for (let a = 1; a < l.length; a++) d += mD(l[a], l[a - 1]); return d; };
+      for (const l of offL) { let run = []; for (const p of l) { const c = cell(p); if (okC(c[0], c[1])) run.push(p); else { if (run.length > 1) ls.push(run); run = []; } } if (run.length > 1) ls.push(run); }
+      ls = ls.filter((l) => len(l) > 20).sort((p, q) => len(q) - len(p));
+      if (ls.length) { pieces = [ls.shift()];
+        while (ls.length) { const h = pieces[0][0], e2 = pieces[pieces.length - 1], t = e2[e2.length - 1]; let bi = 0, bd = Infinity, md = 0;
+          ls.forEach((l, i) => { [mD(l[0], t), mD(l[l.length - 1], t), mD(l[l.length - 1], h), mD(l[0], h)].forEach((d, m) => { if (d < bd) { bd = d; bi = i; md = m; } }); });
+          const l = ls.splice(bi, 1)[0]; if (md === 0) pieces.push(l); else if (md === 1) pieces.push(l.reverse()); else if (md === 2) pieces.unshift(l); else pieces.unshift(l.reverse()); }
+        const out = []; for (const l of pieces) { if (Lo >= Lm) break; const o = [l[0]]; for (let a = 1; a < l.length && Lo < Lm; a++) { Lo += mD(l[a], l[a - 1]); o.push(l[a]); } if (o.length > 1) out.push(o); } pieces = out; }
+      if (Lo < 150) { pieces = []; Lo = 0; } }
+    let S; if (pieces.length) S = cell(pieces[0][0]); else { let c0 = ll(cv.clientWidth / 2, cv.clientHeight / 2); if (!xcInPoly(c0, poly)) { let a = 0, b = 0; for (const p of poly) { a += p[0]; b += p[1]; } c0 = [a / poly.length, b / poly.length]; }
       S = nearest(...cell(c0)); if (!S) throw new Error("Kein Startpunkt in der Fläche gefunden"); }
     // A* auf dem Raster (8 Nachbarn), schon benutzte Zellen teurer
     const hf = offL.length ? .1 : .4, used = new Float32Array(N), dist = new Float32Array(N), prev = new Int32Array(N), done = new Uint8Array(N); const D8 = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414]];
@@ -1348,32 +1352,37 @@ async function xcBuild() {
       if (!done[tK]) return null; const path = []; for (let u = tK; u !== -1; u = prev[u]) path.push(u); return path.reverse(); };
     st("Suche die Linie …"); await new Promise((r) => setTimeout(r, 0));
     // Runde: nach der offiziellen Strecke (falls vorhanden) ein Ring durch interessantes Gelände. Start liegt möglichst auf dem Ring (keine Stichstrecke), Radius wird auf die Wunschlänge nachgeregelt
-    const rem = Lm - Lo, rc = Math.sqrt(cen[2] / Math.PI), P0 = tw.length ? tw[tw.length - 1] : S, ring = !tw.length || rem > Math.max(1500, .4 * Lm);
-    const plan = (R) => { const wps = tw.length ? tw.slice() : [S];
+    const rem = Lm - Lo, rc = Math.sqrt(cen[2] / Math.PI), lastP = pieces[pieces.length - 1], P0 = lastP ? cell(lastP[lastP.length - 1]) : S, ring = !lastP || rem > Math.max(1500, .4 * Lm);
+    const plan = (R) => { const segs = [], wps = [P0]; used.fill(0); let L = 0;
+      const leg = (a, b) => { if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1.5) return; const p = astar(a, b); if (!p) return; for (const k of p) used[k] += 1.5; for (let q = 1; q < p.length; q++) L += (Math.abs(p[q] - p[q - 1]) === 1 || Math.abs(p[q] - p[q - 1]) === W) ? C : C * 1.414; segs.push({ cells: p }); };
+      pieces.forEach((l, a) => { if (a) { const pl = pieces[a - 1]; leg(cell(pl[pl.length - 1]), cell(l[0])); } const cs = []; line(l, 0, (k) => { if (cs[cs.length - 1] !== k) cs.push(k); }); for (const k of cs) used[k] += 1.5; for (let q = 1; q < l.length; q++) L += mD(l[q], l[q - 1]); segs.push({ cells: cs, geo: l }); });
       if (ring) { const nW = Math.max(3, Math.min(8, Math.round(rem / 2500) + 2)); let dx = cen[0] - P0[0], dy = cen[1] - P0[1]; const dl = Math.hypot(dx, dy); if (dl < 1) { dx = 1; dy = 0; } else { dx /= dl; dy /= dl; }
         const t = Math.max(0, Math.min(R, dl + .9 * rc - R)), mi = P0[0] + t * dx, mj = P0[1] + t * dy, a0 = Math.atan2(-dy, -dx), rs = Math.max(4, R * .4);
         for (let q = 0; q < nW; q++) { const ang = a0 + (q + .5) / nW * 2 * Math.PI, ci = mi + R * Math.cos(ang), cj = mj + R * Math.sin(ang); let best = null, bs = -1e9;
           for (let t2 = 0; t2 < 400; t2++) { const i = Math.round(ci + (Math.random() * 2 - 1) * rs), j = Math.round(cj + (Math.random() * 2 - 1) * rs); if (!okC(i, j)) continue; const sc = interest[j * W + i] + .3 * forest[j * W + i] - .35 * Math.hypot(i - ci, j - cj) / rs; if (sc > bs) { bs = sc; best = [i, j]; } }
           if (best && !wps.some((p) => Math.hypot(p[0] - best[0], p[1] - best[1]) < 5)) wps.push(best); } }
-      wps.push(S); if (wps.length < 4) return null; used.fill(0); let cells = [];
-      for (let q = 0; q + 1 < wps.length; q++) { const p = astar(wps[q], wps[q + 1]); if (!p) continue; for (const k of p) used[k] += 1.5; cells = cells.concat(cells.length ? p.slice(1) : p); }
-      let L = 0; for (let q = 1; q < cells.length; q++) L += (Math.abs(cells[q] - cells[q - 1]) === 1 || Math.abs(cells[q] - cells[q - 1]) === W) ? C : C * 1.414; return { cells, L }; };
+      if (!lastP && wps.length < 3) return null; wps.push(S);
+      for (let q = 0; q + 1 < wps.length; q++) leg(wps[q], wps[q + 1]);
+      return { segs, L }; };
     let R = Math.max(4, Math.min(rem / (2 * Math.PI) / 1.25 / C, .8 * rc)), bestR = null;
     for (let tr = 0; tr < 3; tr++) { const r = plan(R); if (!r) break; if (!bestR || Math.abs(r.L - Lm) < Math.abs(bestR.L - Lm)) bestR = r; if (!ring || Math.abs(r.L / Lm - 1) < .12) break;
       const R2 = Math.max(4, Math.min(.8 * rc, R * Math.max(.5, Math.min(1.6, rem / Math.max(100, r.L - Lo))))); if (Math.abs(R2 - R) < 1) break; R = R2; await new Promise((r2) => setTimeout(r2, 0)); }
     if (!bestR) throw new Error("Fläche zu klein oder zu verbaut für eine Runde");
-    const cells = bestR.cells;
+    const cells = [].concat(...bestR.segs.map((g) => g.cells));
+    if (cells.length < 10) throw new Error("Keine zusammenhängende Linie möglich – Fläche größer zeichnen");
     // in Koordinaten, glätten (Douglas-Peucker ~ 1 Zelle), Höhen dazu
-    let pts = cells.map((k) => { const i = k % W, j = (k - i) / W, p = LL(i, j); return [+p[0].toFixed(6), +p[1].toFixed(6), Math.round(ele[k])]; });
+    const smooth = (cells) => { let pts = cells.map((k) => { const i = k % W, j = (k - i) / W, p = LL(i, j); return [+p[0].toFixed(6), +p[1].toFixed(6), Math.round(ele[k])]; });
     const clear = (i0, i1) => { const a = cells[i0], b = cells[i1], ax = a % W, ay = (a - ax) / W, bx = b % W, by = (b - bx) / W, n2 = Math.ceil(Math.hypot(bx - ax, by - ay) * 3) + 1;
       for (let t = 0; t <= n2; t++) { const x = Math.round(ax + (bx - ax) * t / n2), y = Math.round(ay + (by - ay) * t / n2), k = y * W + x; if (!isFinite(cost[k]) || (river[k] === 1 && !bridge[k] && !cells.slice(Math.min(i0, i1), Math.max(i0, i1) + 1).includes(k))) return false; } return true; };
     const dp = (a, tol) => { if (a.length < 3) return a; const keep = new Uint8Array(a.length); keep[0] = keep[a.length - 1] = 1; const st3 = [[0, a.length - 1]];
       while (st3.length) { const [i0, i1] = st3.pop(); let md = 0, mi = -1; for (let i = i0 + 1; i < i1; i++) { const d = segDist(a[i], a[i0], a[i1]); if (d > md) { md = d; mi = i; } } if (mi >= 0 && (md > tol || !clear(i0, i1))) { keep[mi] = 1; st3.push([i0, mi], [mi, i1]); } }
       return a.filter((_, i) => keep[i]); };
-    pts = dp(pts, C * .8);
+    return dp(pts, C * .8); };
+    let pts = []; for (const g of bestR.segs) pts = pts.concat(g.geo ? g.geo.map((p) => [+p[0].toFixed(6), +p[1].toFixed(6), Math.round(demAt(p[0], p[1]))]) : smooth(g.cells));
+    if (lastP && pts.length > 2) { const d = mD(pts[0], pts[pts.length - 1]); if (d > 0 && d < 4 * C) pts.push(pts[0].slice()); }
     let L = 0, wald = 0, steil = 0, onWay = 0, bach = 0, xq = 0, onOff = 0; for (let q = 0; q < cells.length; q++) { const k = cells[q]; if (river[k] === 1 && !bridge[k]) bach++; if (road[k] && (q === 0 || !road[cells[q - 1]])) xq++; } XC.last = { cells, river, bridge, block, road, off, W, H, C, n, w, ky, kx, ovp: !!ovp }; for (let q = 1; q < cells.length; q++) { const k = cells[q], a = cells[q - 1], d = (Math.abs(k - a) === 1 || Math.abs(k - a) === W) ? C : C * 1.414; L += d; if (forest[k] > .5) wald += d; if (interest[k] > .4) steil += d; if (way[k] === 2) onWay += d; if (off[k]) onOff += d; }
-    push(); E.pts = pts; E.wpts = []; E.name = `Querfeldein ${area.name} ${de(L / 1000, 1)} km`; E.saved = false; fit(); ui();
-    st(`${de(L / 1000, 1)} km · ${Math.round(wald / L * 100)} % Wald · ${Math.round(steil / L * 100)} % steil · ${Math.round(onWay / L * 100)} % auf Wegen${offL.length ? ` · ${Math.round(onOff / L * 100)} % offizielle Strecke` : ""}${ovp ? "" : " · Zäune/Felsen nicht geladen"}${bach ? ` · ${bach > 3 ? "mehrere Bachquerungen" : "Bach wird gequert"} (ohne Brücke prüfen!)` : ""} · ${xq ? `${xq}× Straße an Kreuzung gequert` : "keine Straßenquerung"} · keine Fluss- oder Seequerung ohne Brücke – bleibt komplett in der Fläche`);
+    push(); E.pts = pts; E.wpts = []; E.name = `Querfeldein ${area.name} ${de(bestR.L / 1000, 1)} km`; E.saved = false; fit(); ui();
+    st(`${de(bestR.L / 1000, 1)} km · ${Math.round(wald / L * 100)} % Wald · ${Math.round(steil / L * 100)} % steil · ${Math.round(onWay / L * 100)} % auf Wegen${offL.length ? ` · ${Math.round(onOff / L * 100)} % offizielle Strecke` : ""}${ovp ? "" : " · Zäune/Felsen nicht geladen"}${bach ? ` · ${bach > 3 ? "mehrere Bachquerungen" : "Bach wird gequert"} (ohne Brücke prüfen!)` : ""} · ${xq ? `${xq}× Straße an Kreuzung gequert` : "keine Straßenquerung"} · keine Fluss- oder Seequerung ohne Brücke – bleibt komplett in der Fläche`);
   } catch (er) { st("Querfeldein: " + (er.message || er)); }
   XC.busy = false;
 }
