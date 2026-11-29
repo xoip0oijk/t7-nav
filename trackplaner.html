@@ -82,6 +82,16 @@
   .fsstat { display: none; position: absolute; left: 50%; transform: translateX(-50%); top: 10px; background: rgba(15,19,24,.88); color: #fff; padding: 7px 12px; border-radius: 10px; font: 700 13px Inter, sans-serif; white-space: nowrap; z-index: 3; pointer-events: none; }
   .fsstat:empty { display: none !important; }
   body.fs { overflow: hidden; }
+  .sheethead { display: none; }
+  body.fs aside { display: none; }
+  body.fs.sheet aside { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; max-height: 62vh; max-height: 62dvh; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+    background: var(--bg); border-radius: 18px 18px 0 0; box-shadow: 0 -10px 30px rgba(0,0,0,.5); padding: 0 max(10px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+  body.fs.sheet .sheethead { display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 12px 2px 8px; margin-bottom: -4px; }
+  body.fs.sheet .sheethead span { flex: 1; color: var(--dim); font-size: 13px; }
+  body.fs.sheet .sheethead button { padding: 8px 12px; }
+  body.fs.sheet aside > .card:nth-child(3) { display: none; }   /* Werkzeuge sind schon in der Leiste */
+  body.fs.sheet .mbar, body.fs.sheet .hint { display: none; }
+  @media (min-width: 900px) { body.fs.sheet aside { left: auto; top: 0; width: 380px; max-height: none; border-radius: 0; } }
   body.fs .map { position: fixed; inset: 0; z-index: 50; border-radius: 0; height: 100vh; height: 100dvh; min-height: 0; }
   body.fs .mbar { display: flex; bottom: max(22px, calc(env(safe-area-inset-bottom) + 14px)); left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); }
   body.fs .fsstat { display: block; left: auto; transform: none; right: calc(max(10px, env(safe-area-inset-right)) + 58px); top: calc(max(10px, env(safe-area-inset-top)) + 50px); }
@@ -133,7 +143,8 @@
     <div class="legend" id="legend"><b>☰ Legende</b></div>
     <div class="attr" id="attr"></div>
   </div>
-  <aside>
+  <aside id="side">
+    <div class="sheethead"><b>Planen</b><span>Streckenbauer, Trails, Datei</span><button type="button" class="b" id="sheetX">Karte ✕</button></div>
     <div class="card"><div class="name" id="name" title="Name ändern">Neuer Track</div><div class="stats" id="stats"></div></div>
     <div class="card"><div class="lbl">Werkzeug</div><div class="tools" id="tools"></div></div>
     <div class="card selbar" id="selBar" hidden><div class="lbl" id="selTxt"></div><div class="grid2">
@@ -876,7 +887,7 @@ const SBC = ["#ff2d55", "#ff9500", "#34c759", "#af52de", "#00c7be", "#ffcc00"];
 function sbShow() {
   const L = $("sbList"); const head = SBW.orig ? `<button class="b" disabled>Original: ${esc(sbLabel(SBW.orig))}<small>${esc(sbSub(SBW.orig))}</small></button>` : "";
   L.innerHTML = head + SBW.res.map((r, i) => `<button class="b${i === SBW.pick ? " pick" : ""}" data-i="${i}"><span style="color:${SBC[i % SBC.length]}">●</span> ${r.variant ? esc(r.variant) + ": " : ""}${esc(sbLabel(r))}<small>${esc(sbSub(r))}</small></button>`).join("");
-  L.querySelectorAll("button[data-i]").forEach((b) => b.onclick = () => { const r = SBW.res[+b.dataset.i]; push(); E.pts = r.pts.map((p) => p.slice()); E.wpts = []; E.name = SBW.orig ? E.name + " (Hard)" : `${$("sbMode").value === "mtb" ? "MTB" : "Enduro"} ${Math.round(r.km)} km`; SBW.pick = +b.dataset.i; E.saved = false; fit(); ui(); sbShow(); toast("Übernommen – Strg+Z holt den alten Stand zurück"); });
+  L.querySelectorAll("button[data-i]").forEach((b) => b.onclick = () => { const r = SBW.res[+b.dataset.i]; push(); E.pts = r.pts.map((p) => p.slice()); E.wpts = []; E.name = SBW.orig ? E.name + " (Hard)" : `${$("sbMode").value === "mtb" ? "MTB" : "Enduro"} ${Math.round(r.km)} km`; SBW.pick = +b.dataset.i; E.saved = false; if (document.body.classList.contains("sheet")) setSheet(false); fit(); ui(); sbShow(); toast("Übernommen – Strg+Z holt den alten Stand zurück"); });
   E.dirty = true;
 }
 async function sbGo(rebuild) {
@@ -988,12 +999,16 @@ function ui() {
 $("tools").innerHTML = Object.entries(TOOLS).map(([k, [ic, lb]], i) => `<button class="b" data-t="${k}" title="Taste ${i + 1}"><span>${ic}</span>${lb}</button>`).join("");
 $("tools").querySelectorAll("button").forEach((b) => b.onclick = () => { E.tool = b.dataset.t; E.sel = -1; ui(); });
 // Werkzeugleiste direkt in der Karte: Werkzeuge, Rückgängig, Wiederholen, An Wege, Speichern, Vollbild verlassen
-$("mBar").innerHTML = Object.entries(TOOLS).map(([k, [ic, lb]]) => `<button type="button" data-t="${k}"><span>${ic}</span>${lb}</button>`).join("") +
+$("mBar").innerHTML = `<button type="button" id="mPlan"><span>☰</span>Planen</button><i class="sep"></i>` + Object.entries(TOOLS).map(([k, [ic, lb]]) => `<button type="button" data-t="${k}"><span>${ic}</span>${lb}</button>`).join("") +
   `<i class="sep"></i><button type="button" id="mUndo"><span>↶</span>Zurück</button><button type="button" id="mRedo"><span>↷</span>Vor</button>` +
   `<button type="button" id="mSnap"><span>🧲</span>An Wege</button><button type="button" id="mSave"><span>⤓</span>GPX</button><button type="button" id="mFs"><span>⛶</span>Vollbild</button>`;
 $("mBar").querySelectorAll("button[data-t]").forEach((b) => b.onclick = () => { E.tool = b.dataset.t; E.sel = -1; ui(); });
 $("mUndo").onclick = () => $("undo").click(); $("mRedo").onclick = () => $("redo").click(); $("mSnap").onclick = () => $("snap").click(); $("mSave").onclick = () => $("save").click();
+function setSheet(on) { document.body.classList.toggle("sheet", on); if (on) $("side").scrollTop = 0; E.dirty = true; }
+$("mPlan").onclick = () => { if (!document.body.classList.contains("fs")) setFs(true); setSheet(true); };
+$("sheetX").onclick = () => setSheet(false);
 function setFs(on) {
+  if (!on) setSheet(false);
   document.body.classList.toggle("fs", on); $("fsBtn").classList.toggle("on", on);
   $("mFs").innerHTML = on ? "<span>✓</span>Fertig" : "<span>⛶</span>Vollbild"; $("fsBtn").textContent = on ? "✕" : "⛶"; $("fsBtn").title = on ? "Vollbild verlassen" : "Vollbild zum Planen";
   if (on) window.scrollTo(0, 0); E.dirty = true; setTimeout(() => { E.dirty = true; }, 350);
@@ -1027,7 +1042,7 @@ $("save").onclick = download;
 $("name").onclick = () => { const n = prompt("Name des Tracks", E.name); if (n) { E.name = n.trim(); E.saved = false; ui(); } };
 window.addEventListener("beforeunload", (e) => { if (!E.saved && E.pts.length > 1) { e.preventDefault(); e.returnValue = ""; } });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && document.body.classList.contains("fs") && !document.querySelector("dialog[open]")) { setFs(false); return; }
+  if (e.key === "Escape" && document.body.classList.contains("fs") && !document.querySelector("dialog[open]")) { if (document.body.classList.contains("sheet")) setSheet(false); else setFs(false); return; }
   if (e.target.tagName === "INPUT" || $("dlg").open) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); }
