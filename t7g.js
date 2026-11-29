@@ -121,30 +121,105 @@ const BODY = {
 };
 BODY.sumo.art = (c1, c2, R, F) => BODY.enduro.art(c1, c2, R, F).replace(/<path d="M44 17\.4 Q50\.4 16\.2 58\.4 18\.8 L57\.6 20\.2 Q50\.4 18\.4 44\.8 19\.4 Z" fill="[^"]*"\/>/, `<path d="M45 24.4 Q51 22 57.4 25.2 L56.6 26.4 Q51 23.6 45.8 25.8 Z" fill="${c1}"/>`).replace(/translate\(0 0\)/, "");
 const bikeOf = (k) => { const [b, t] = String(k || "").split("."); return { b: BRANDS.find((x) => x[0] === b) || null, t: BODY[t] ? t : "enduro" }; };
-function wheelSvg(x, y, r, B, c1, c2) {
-  let w = `<circle cx="${x}" cy="${y}" r="${r - 1.4}" fill="none" stroke="#1c1f24" stroke-width="${B.fat ? 3.6 : 2.8}"/>`;
-  if (B.knob) w += `<circle cx="${x}" cy="${y}" r="${r - .1}" fill="none" stroke="#1c1f24" stroke-width="1.3" stroke-dasharray="1.3 1.1"/>`;
-  const rim = r - 3;
-  w += `<circle cx="${x}" cy="${y}" r="${rim}" fill="none" stroke="${B.cast ? c2 : "#aab1b9"}" stroke-width="${B.cast ? 1.2 : .9}"/>`;
-  if (B.cast) w += [0, 120, 240].map((a) => { const t = a * Math.PI / 180, t2 = t + 0.5; return `<path d="M${x} ${y} L${(x + Math.cos(t) * rim).toFixed(1)} ${(y + Math.sin(t) * rim).toFixed(1)} L${(x + Math.cos(t2) * rim).toFixed(1)} ${(y + Math.sin(t2) * rim).toFixed(1)} Z" fill="${c2}"/>`; }).join("");
-  else w += Array.from({ length: 8 }, (_, i) => { const t = i * Math.PI / 4; return `<path d="M${x} ${y} L${(x + Math.cos(t) * rim).toFixed(1)} ${(y + Math.sin(t) * rim).toFixed(1)}" stroke="#9aa1aa" stroke-width=".45"/>`; }).join("");
-  w += `<circle cx="${x}" cy="${y}" r="2.6" fill="#8d949c" opacity=".55"/><circle cx="${x}" cy="${y}" r="1.4" fill="#2a2e34"/>`;
+// Rad im Illustrations-Stil: Reifen (Stollen oder Straße), Felge, viele Speichen oder Gussspeichen, Nabe, Bremsscheibe/Kettenrad
+function wheel2(x, y, r, o) {
+  const f = (v) => v.toFixed(2), tw = r * (o.road ? .2 : .17), rim = r - tw - .2;
+  let w = `<circle cx="${x}" cy="${y}" r="${f(r - tw / 2)}" fill="none" stroke="#24262a" stroke-width="${f(tw)}"/>`;
+  if (!o.road) { const n = Math.round(r * 2.6); w += `<circle cx="${x}" cy="${y}" r="${f(r + .25)}" fill="none" stroke="#24262a" stroke-width="${f(r * .09)}" stroke-dasharray="${f(2 * Math.PI * r / n * .55)} ${f(2 * Math.PI * r / n * .45)}"/>`; }
+  w += `<circle cx="${x}" cy="${y}" r="${f(r - tw * .95)}" fill="none" stroke="#3b3e44" stroke-width="${f(r * .025)}"/>`;
+  w += `<circle cx="${x}" cy="${y}" r="${f(rim)}" fill="none" stroke="${o.rimC || "#2d3035"}" stroke-width="${f(r * .07)}"/>`;
+  if (o.cast) w += [0, 72, 144, 216, 288].map((a) => { const t = (a + 10) * Math.PI / 180, t2 = t + .22; return `<path d="M${x} ${y} L${f(x + Math.cos(t) * rim)} ${f(y + Math.sin(t) * rim)} L${f(x + Math.cos(t2) * rim)} ${f(y + Math.sin(t2) * rim)} Z" fill="${o.rimC || "#2d3035"}"/>`; }).join("");
+  else w += Array.from({ length: 32 }, (_, i) => { const t = i * Math.PI / 16, h = r * .16, t0 = t + (i % 2 ? .5 : -.5); return `<path d="M${f(x + Math.cos(t0) * h)} ${f(y + Math.sin(t0) * h)} L${f(x + Math.cos(t) * rim)} ${f(y + Math.sin(t) * rim)}"/>`; }).join("").replace(/<path /g, `<path stroke="#4a4e55" stroke-width="${f(r * .018)}" `);
+  if (o.disc) w += `<circle cx="${x}" cy="${y}" r="${f(r * .42)}" fill="#a7adb4" stroke="#7d838b" stroke-width="${f(r * .03)}"/><circle cx="${x}" cy="${y}" r="${f(r * .36)}" fill="none" stroke="#6d737b" stroke-width="${f(r * .05)}" stroke-dasharray="${f(r * .06)} ${f(r * .07)}"/><path d="M${f(x + r * .1)} ${f(y - r * .46)} l${f(r * .26)} ${f(-r * .05)} l${f(r * .1)} ${f(r * .3)} l${f(-r * .26)} ${f(r * .05)} Z" fill="#c7262e"/>`;
+  if (o.spr) w += `<circle cx="${x}" cy="${y}" r="${f(r * .38)}" fill="${o.spr}" stroke="#2b2d31" stroke-width="${f(r * .06)}" stroke-dasharray="${f(r * .05)} ${f(r * .045)}"/><circle cx="${x}" cy="${y}" r="${f(r * .22)}" fill="#3a3d42"/>`;
+  w += `<circle cx="${x}" cy="${y}" r="${f(r * .17)}" fill="#c3c8ce" stroke="#6f757d" stroke-width="${f(r * .03)}"/><circle cx="${x}" cy="${y}" r="${f(r * .07)}" fill="#3a3d42"/>`;
   return w;
 }
+// Geländemaschine im Stil flacher Bike-Illustrationen (viewBox 0 0 120 72), Enduro und Supermoto
+function dirtSvg(c1, c2, frameC, forkC, sumo, v) {
+  v = v || {};
+  const wr = sumo ? 15.5 : 18, wy = sumo ? 55 : 52.5, R = [26, wy], Fw = [95, wy];
+  const metal = "#c9ced4", dark = "#2a2c30";
+  return `
+  <ellipse cx="60" cy="${wy + wr + .6}" rx="44" ry="2.2" fill="#000" opacity=".28"/>
+  ${wheel2(R[0], R[1], wr, { road: sumo, spr: c2 === "#111" || c2 === "#1b1b1b" ? frameC : "#d8dde2", cast: sumo, rimC: sumo ? c2 : null })}
+  ${wheel2(Fw[0], Fw[1], wr, { road: sumo, disc: 1, cast: sumo, rimC: sumo ? c2 : null })}
+  <path d="M${R[0]} ${R[1]} L55 46.5 L57.5 50 L${R[0]} ${R[1] + 2.5} Z" fill="${metal}" stroke="#8f959c" stroke-width=".6"/>
+  <path d="M${R[0] + 4} ${R[1] - 6.6} L52 44.6 M${R[0] + 4} ${R[1] + 6.4} L52 50" stroke="#1f2124" stroke-width=".9"/>
+  <path d="M60 51 Q68 60 74 52 Q79 44 82 36 L78.5 35 Q75.5 43 71 49 Q66 54 61 47 Z" fill="${metal}" stroke="#8f959c" stroke-width=".6"/>
+  <path d="M51 36 L68 34 L70.5 40 L69 53 L62 56.5 L53 55 L49 46 Z" fill="#8d939a"/>
+  <path d="M53 38 L66 36.6 L67 42 L54.5 43.4 Z" fill="#5d636b"/><path d="M54 39.6 h11 M54.4 41.2 h11" stroke="#3f444b" stroke-width=".7"/>
+  <circle cx="58" cy="49" r="4.6" fill="#a6acb3" stroke="#6b7179" stroke-width=".8"/><circle cx="58" cy="49" r="1.6" fill="#6b7179"/>
+  <path d="M82 22 L69 47 M80 23 L62 33 L51 38" stroke="${frameC}" stroke-width="3" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M51 38 L45 31 L36 30" stroke="${frameC}" stroke-width="2" fill="none" stroke-linecap="round"/>
+  <path d="M18 27.2 L44 33 L42.6 37.8 L16.8 31.4 Z" fill="${metal}" stroke="#8f959c" stroke-width=".6"/><path d="M16 26.6 L19.4 27.4 L18.2 32.2 L14.8 31.4 Z" fill="#7d838b"/>
+  <path d="M29 24.6 L56 26.4 L58 31 L47 37.4 L40 36 L34 31 Z" fill="${c1}" stroke="rgba(0,0,0,.18)" stroke-width=".5"/>
+  <path d="M38 30.4 L54 30 L49 34.6 L41 34.4 Z" fill="${c2}"/><path d="M41.6 32 h6" stroke="#fff" stroke-width=".9" opacity=".7"/>
+  <path d="M6 20.6 L31 25.2 L30 27.8 L9 24.4 Z" fill="${c1}" stroke="rgba(0,0,0,.18)" stroke-width=".5"/><path d="M22 23.6 L30.4 25.2 L29.8 26.6 L21.4 25.2 Z" fill="${c2}"/>
+  <path d="M33 22.6 Q50 19.6 72 19.2 L72.6 22.4 Q52 23.4 34 26 Z" fill="#1d1f23"/><path d="M38 22.6 L68 20.8" stroke="#34373c" stroke-width=".6" stroke-dasharray="1.6 1.2"/>
+  <path d="M62 33 L74 30.6 L77 40 L67 44 Z" fill="#3a3e45"/><path d="M64 34.4 L73 32.6 M64.8 37 L74 35 M65.6 39.6 L74.8 37.6" stroke="#262a30" stroke-width=".8"/>
+  <path d="M58 21.6 L79.6 20.4 L83.4 26 L76 39 L64 41.4 L60.6 32 Z" fill="${c1}" stroke="rgba(0,0,0,.18)" stroke-width=".5"/>
+  <path d="M63 31 L80.6 26 L77.4 32.6 L64.6 36.4 Z" fill="${c2}"/><path d="M66 30.6 L77 27.6" stroke="#fff" stroke-width="1" opacity=".75"/>
+  <path d="M65 19.6 L77 18.6 L78.4 21 L66 22.2 Z" fill="${c2}" opacity=".9"/>
+  <path d="M80.6 17 L88.2 36.6" stroke="${forkC}" stroke-width="4.6" stroke-linecap="round"/><path d="M87.6 35.6 L${Fw[0]} ${Fw[1]}" stroke="#d3d8dd" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M78.6 18.4 L84 16.4 M79.6 21.6 L85.6 19.6" stroke="${dark}" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M74 13.4 L83.6 11.6" stroke="${dark}" stroke-width="2" stroke-linecap="round"/><path d="M76.6 13 L79.4 17.6" stroke="${dark}" stroke-width="1.4"/><path d="M83 11.8 L86.6 13.8" stroke="#55595f" stroke-width="1.1"/>
+  ${v.naked ? `<circle cx="88" cy="21" r="4.6" fill="#e8ecf0" stroke="#2a2c30" stroke-width="1.4"/><circle cx="88" cy="21" r="2.6" fill="#f6f1d0"/>`
+    : v.adv ? `<path d="M80 9 L84 1.6 L88.6 2.4 L86.4 12 Z" fill="#a9c9e8" opacity=".85"/><path d="M82 11.6 L92 13 L96.6 19.4 L91 25.6 L84.6 24.6 Z" fill="${c1}" stroke="rgba(0,0,0,.2)" stroke-width=".5"/><path d="M89 17 L94.4 18.6 L92 21.6 L88.6 21 Z" fill="#f6f1d0"/><path d="M91 23 L101 26 L99 28.6 L90.4 26.6 Z" fill="${c1}"/>`
+    : `<path d="M83.6 14.4 L89.6 13.6 L92.6 29.6 L87.4 30.4 Z" fill="${c1}" stroke="rgba(0,0,0,.2)" stroke-width=".5"/><path d="M86.4 19.6 L90.6 19 L91.2 22.6 L87 23.2 Z" fill="#f6f1d0"/><path d="M85 16.4 L90 15.8" stroke="${c2}" stroke-width="1.2"/>`}
+  ${v.adv ? `<rect x="4" y="27" width="22" height="16" rx="3" fill="#2b2f36"/><rect x="6.4" y="29.4" width="17.2" height="2.2" rx="1.1" fill="#4b515a"/><path d="M58 18.6 L80 17.4 L84 24 L66 26 Z" fill="${c1}"/>` : ""}
+  ${sumo ? `<path d="M84 ${wy - wr - 1.6} Q95 ${wy - wr - 4.6} 107 ${wy - wr + 1.4} L106 ${wy - wr + 2.8} Q95 ${wy - wr - 2.2} 85 ${wy - wr + .4} Z" fill="${c1}" stroke="rgba(0,0,0,.2)" stroke-width=".5"/>`
+    : `<path d="M84.6 31.6 Q97 30.4 113.6 35.4 L112.6 37.4 Q97 33.6 85.4 34.4 Z" fill="${c1}" stroke="rgba(0,0,0,.2)" stroke-width=".5"/><path d="M98 32.6 L110 35.4" stroke="${c2}" stroke-width="1"/>`}`;
+}
+function sportSvg(c1, c2, forkC) {
+  const wr = 15.5, wy = 55, metal = "#c9ced4";
+  return `
+  <ellipse cx="60" cy="${wy + wr + .6}" rx="44" ry="2.2" fill="#000" opacity=".28"/>
+  ${wheel2(25, wy, wr, { road: 1, cast: 1, rimC: c2, spr: "#d8dde2" })}${wheel2(94, wy, wr, { road: 1, cast: 1, rimC: c2, disc: 1 })}
+  <path d="M25 ${wy} L55 48 L57 52.4 L25 ${wy + 2.6} Z" fill="#3a3d42" stroke="#22252a" stroke-width=".6"/>
+  <path d="M52 52 L40 56 L33 57" stroke="${metal}" stroke-width="3.6" stroke-linecap="round"/><path d="M30 55.6 L40 53.6 L41 58 L31 59.6 Z" fill="#8f959c"/>
+  <path d="M8 24 L34 31.4 L33 37 L12 30 Z" fill="${c1}" stroke="rgba(0,0,0,.2)" stroke-width=".5"/><path d="M8 24 L13 25.6 L12.6 28.4 L8.6 27 Z" fill="#c7262e"/>
+  <path d="M26 30 L44 31.6 L44 34.4 L27 33.4 Z" fill="#1d1f23"/>
+  <path d="M44 27.4 Q56 21 68 22.6 L70 31 L46 34 Z" fill="${c1}" stroke="rgba(0,0,0,.2)" stroke-width=".5"/>
+  <path d="M42 34 L66 30 L84 22.6 Q98 24 104 36 L100 44 L86 52 L60 56 L46 55 L40 44 Z" fill="${c1}" stroke="rgba(0,0,0,.2)" stroke-width=".5"/>
+  <path d="M47 44 L84 34.6 L96 38 L84 45 L52 50 Z" fill="${c2}"/><path d="M52 46.4 L82 39.4" stroke="#fff" stroke-width="1.2" opacity=".75"/>
+  <path d="M84 22.6 L92 14 Q99 19 104 34 Q96 25 84 22.6 Z" fill="#a9c9e8" opacity=".8"/>
+  <path d="M96.4 30 L103 33.6 L101.6 36.4 L95.4 33.6 Z" fill="#f6f1d0"/>
+  <path d="M88 32 L91.4 46" stroke="${forkC}" stroke-width="4.2" stroke-linecap="round"/><path d="M91 45 L94 ${wy}" stroke="#d3d8dd" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M82 27 L88 28.4" stroke="#2a2c30" stroke-width="2" stroke-linecap="round"/>
+  <path d="M84 ${wy - wr - .6} Q94 ${wy - wr - 3.6} 104 ${wy - wr + 1.6} L103 ${wy - wr + 2.8} Q94 ${wy - wr - 1.4} 85 ${wy - wr + 1.2} Z" fill="${c1}"/>`;
+}
+function wheelSvg(x, y, r, B, c1, c2) { return wheel2(x, y, r, { road: !B.knob, cast: B.cast, rimC: B.cast ? c2 : null, disc: x > 30, spr: x < 30 && !B.cast ? "#d8dde2" : null }); }
 function bikeSvg(k, rider, flip) {
   const { b, t } = bikeOf(k), B = BODY[t], c1 = b ? b[2] : "#8a96a5", c2 = b ? b[3] : "#2b3138";
-  const forkC = B.chrome ? "#c9cfd6" : b && (b[0] === "ktm" || b[0] === "gasgas" || b[0] === "husq") ? "#d4a72c" : "#7d858e";
+  const orange = b && (b[0] === "ktm" || b[0] === "gasgas" || b[0] === "husq");
+  const forkC = B.chrome ? "#c9cfd6" : orange ? "#d4a72c" : "#2f3237";
+  const fl = flip ? 'style="transform:scaleX(-1)"' : "";
+  if (t === "sport") return `<svg viewBox="0 0 120 72" ${fl} xmlns="http://www.w3.org/2000/svg" stroke-linejoin="round">${sportSvg(c1, c2, forkC)}</svg>`;
+  if (t === "enduro" || t === "sumo" || t === "reise" || t === "naked") {
+    const frameC = b && b[0] === "ktm" ? "#ff6a00" : b && b[0] === "husq" ? "#1d4f91" : b && b[0] === "gasgas" ? "#e3001b" : "#2f3237";
+    return `<svg viewBox="0 0 120 72" ${fl} xmlns="http://www.w3.org/2000/svg" stroke-linejoin="round">${dirtSvg(c1, c2, frameC, t === "naked" || t === "reise" ? "#2f3237" : forkC, t === "sumo" || t === "naked", { adv: t === "reise", naked: t === "naked" })}</svg>`;
+  }
   const F = `<path d="${B.fork}" stroke="${forkC}" stroke-width="2.8" stroke-linecap="round"/><path d="${B.bar}" stroke="#1c1f24" stroke-width="1.8" stroke-linecap="round"/>`;
-    return `<svg viewBox="0 0 64 40" ${flip ? 'style="transform:scaleX(-1)"' : ""} xmlns="http://www.w3.org/2000/svg">
-    <ellipse cx="32" cy="${B.wr[1] + B.wr[2] - .4}" rx="24" ry="1.6" fill="#000" opacity=".22"/>
-    ${wheelSvg(...B.wr, B, c1, c2)}${wheelSvg(...B.wf, B, c1, c2)}${B.art(c1, c2, rider, F)}</svg>`;
+  const body = B.art(c1, c2, rider, "§F§").split("§F§")[0] + F;   // ohne Fahrer, wie in Bike-Illustrationen
+  return `<svg viewBox="0 0 64 40" ${fl} xmlns="http://www.w3.org/2000/svg">
+    <ellipse cx="32" cy="${B.wr[1] + B.wr[2] - .2}" rx="24" ry="1.3" fill="#000" opacity=".28"/>
+    ${wheelSvg(...B.wr, B, c1, c2)}${wheelSvg(...B.wf, B, c1, c2)}${body}</svg>`;
 }
 // Karten-Markierung: Bike mit Namen (ohne Bike: farbiger Kreis mit Kürzel)
-function riderHtml(n, k, color, cls, brg, lbl) {
-  n = lbl ? `${n} ${lbl}` : n;
-  const flip = brg != null && brg > 180 && brg < 360;
-  if (!k) return `<div class="t7g-mk ${cls || ""}" style="background:${color}">${esc(initials(n.split(" ")[0]))}<em>${esc(n)}</em></div>`;
-  return `<div class="t7g-bk ${cls || ""}">${bikeSvg(k, color, flip)}<em>${esc(n)}</em></div>`;
+function riderHtml(n, k, color, cls) {   // Bewegliches (Richtung, Zeitabstand, Status) setzt decorate() direkt, ohne das Icon neu zu bauen
+  if (!k) return `<div class="t7g-mk ${cls || ""}" style="background:${color}">${esc(initials(n))}<em>${esc(n)}<b class="gl"></b></em></div>`;
+  return `<div class="t7g-bk ${cls || ""}"><div class="bkw">${bikeSvg(k, color)}</div><em style="background:${color}">${esc(n)}<b class="gl"></b></em></div>`;
+}
+function decorate(mk, m, meLike) {
+  const el = mk.getElement && mk.getElement(); if (!el) return;
+  const box = el.firstElementChild; if (!box) return;
+  const now = Date.now();
+  if (!meLike) { box.classList.toggle("out", !!m.out); box.classList.toggle("old", now - m.rx > 60000); }
+  const b = m.b, s = m.s || 0;
+  if (b != null && s > 6) { if (b > 200 && b < 340) mk._fl = true; else if (b > 20 && b < 160) mk._fl = false; }   // mit Totzone, damit nichts hin- und herklappt
+  const w = box.querySelector(".bkw"); if (w) w.classList.toggle("fl", !!mk._fl);
+  const gl = box.querySelector(".gl"); if (gl && !meLike) { const t = gapShort(m); const txt = t ? " " + t : ""; if (gl.textContent !== txt) gl.textContent = txt; }
 }
 const avatar = (n, k, color) => k ? `<i class="bk">${bikeSvg(k, color)}</i>` : `<i style="background:${color}">${esc(initials(n))}</i>`;
 function bikePickHtml() {
@@ -777,19 +852,20 @@ async function attachMap() {
   GM.map.invalidateSize();
   updateMap();
 }
-function mkIcon(n, color, cls, k, brg, lbl) { return window.L.divIcon({ className: "", iconSize: k ? [56, 40] : [34, 34], iconAnchor: k ? [28, 30] : [17, 17], html: riderHtml(n, k, color, cls, brg, lbl) }); }
+function mkIcon(n, color, cls, k) { return window.L.divIcon({ className: "", iconSize: k ? [64, 40] : [34, 34], iconAnchor: k ? [32, 34] : [17, 17], html: riderHtml(n, k, color, cls) }); }
 function updateMap() {
   if (!GM.map || !GM.el || !GM.el.isConnected) return;
   const L = window.L, now = Date.now(), seen = new Set(), pts = [];
   for (const m of S.members.values()) {
     if (m.la == null || now - m.rx > 30 * 60e3) continue; seen.add(m.uid); pts.push([m.la, m.lo]);
-    const cls = (m.out ? "out" : "") + (now - m.rx > 60000 ? " old" : ""), fl = m.b != null && m.b > 180, key = m.n + cls + m.k + fl + gapShort(m);
+    const cls = (m.out ? "out" : "") + (now - m.rx > 60000 ? " old" : ""), fl = m.b != null && m.b > 180, key = m.n + m.k;
     let mk = GM.mks.get(m.uid);
-    if (!mk) { mk = L.marker([m.la, m.lo], { icon: mkIcon(m.n, colorOf(m.uid), cls, m.k, m.b, gapShort(m)) }).addTo(GM.map); mk._t = m.t; mk.on("click", () => whoSheet(m.uid)); mk._k = key; GM.mks.set(m.uid, mk); }
-    else { glideMember(mk, m); if (mk._k !== key) { mk.setIcon(mkIcon(m.n, colorOf(m.uid), cls, m.k, m.b, gapShort(m))); mk._k = key; } }
+    if (!mk) { mk = L.marker([m.la, m.lo], { icon: mkIcon(m.n, colorOf(m.uid), "", m.k) }).addTo(GM.map); mk._t = m.t; mk.on("click", () => whoSheet(m.uid)); mk._k = key; GM.mks.set(m.uid, mk); }
+    else { glideMember(mk, m); if (mk._k !== key) { mk.setIcon(mkIcon(m.n, colorOf(m.uid), "", m.k)); mk._k = key; } }
+    decorate(mk, m);
   }
   for (const [u, mk] of GM.mks) if (!seen.has(u)) { mk.remove(); GM.mks.delete(u); }
-  if (S.my) { pts.push([S.my.la, S.my.lo]); const mkey = (ME.bike || "") + (S.my.b > 180) + ME.name; if (!GM.me) { GM.me = L.marker([S.my.la, S.my.lo], { icon: mkIcon(ME.name || "Du", colorOf(ME.uid), "me", ME.bike, S.my.b), zIndexOffset: 1000 }).addTo(GM.map); GM.me._k = mkey; } else { if (GM.me._t !== S.my.t) { GM.me._t = S.my.t; glide(GM.me, [S.my.la, S.my.lo], 1000); } if (GM.me._k !== mkey) { GM.me.setIcon(mkIcon(ME.name || "Du", colorOf(ME.uid), "me", ME.bike, S.my.b)); GM.me._k = mkey; } } }
+  if (S.my) { pts.push([S.my.la, S.my.lo]); const mkey = (ME.bike || "") + ME.name; if (!GM.me) { GM.me = L.marker([S.my.la, S.my.lo], { icon: mkIcon(ME.name || "Du", colorOf(ME.uid), "me", ME.bike), zIndexOffset: 1000 }).addTo(GM.map); GM.me._k = mkey; } else { if (GM.me._t !== S.my.t) { GM.me._t = S.my.t; glide(GM.me, [S.my.la, S.my.lo], 1000); } if (GM.me._k !== mkey) { GM.me.setIcon(mkIcon(ME.name || "Du", colorOf(ME.uid), "me", ME.bike)); GM.me._k = mkey; } } decorate(GM.me, S.my, true); }
   if (S.meet) { if (!GM.meet) GM.meet = L.marker([S.meet.la, S.meet.lo], { icon: L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [6, 28], html: '<div style="font-size:28px">🏁</div>' }) }).addTo(GM.map); else GM.meet.setLatLng([S.meet.la, S.meet.lo]); }
   else if (GM.meet) { GM.meet.remove(); GM.meet = null; }
   if (!GM.fitted && pts.length) fitAll(pts);
@@ -1005,6 +1081,6 @@ function init() {
   if (Q.get("gdemo") === "1") { startDemo(); openPanel(); }
   ["touchend", "click"].forEach((ev) => document.addEventListener(ev, unlockAudio, { once: true, capture: true }));
 }
-window.T7G = { glide, glideMember, gapShort, gapTxt, riderHtml, bikeSvg, myBike: () => ME.bike || "", shareRoute, inGroup: () => !!GRP, online, invite: () => { openPanel(); if (GRP && !GRP.demo) inviteSheet(); }, colorOf, initials, open: openPanel, close: closePanel, demo: startDemo, state: () => ({ GRP, ME, CFG, S }), parseInvite, inviteLink, joke, analyze };
+window.T7G = { decorate, glide, glideMember, gapShort, gapTxt, riderHtml, bikeSvg, myBike: () => ME.bike || "", shareRoute, inGroup: () => !!GRP, online, invite: () => { openPanel(); if (GRP && !GRP.demo) inviteSheet(); }, colorOf, initials, open: openPanel, close: closePanel, demo: startDemo, state: () => ({ GRP, ME, CFG, S }), parseInvite, inviteLink, joke, analyze };
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 })();

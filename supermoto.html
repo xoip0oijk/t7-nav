@@ -233,11 +233,12 @@ function riders() {
   for (const m of S.members.values()) {
     if (now - m.rx > 30 * 60e3) continue; seen.add(m.uid);
     const cls = "rd-ic" + (m.out ? " out" : "") + (now - m.rx > 60000 ? " old" : "");
-    const html = G.riderHtml(m.n, m.k, G.colorOf(m.uid), (m.out ? "out" : "") + (now - m.rx > 60000 ? " old" : ""), m.b, G.gapShort(m));
+    const html = G.riderHtml(m.n, m.k, G.colorOf(m.uid), "");
     let mk = mks.get(m.uid);
-    const isz = m.k ? [56, 40] : [34, 34], ian = m.k ? [28, 30] : [17, 17];
+    const isz = m.k ? [64, 40] : [34, 34], ian = m.k ? [32, 34] : [17, 17];
     if (!mk) { mk = L.marker([m.la, m.lo], { icon: L.divIcon({ className: "", iconSize: isz, iconAnchor: ian, html }) }).addTo(map); mk.on("click", () => G.open()); mk._h = html; mk._t = m.t; mks.set(m.uid, mk); }
     else { G.glideMember(mk, m); if (mk._h !== html) { mk.setIcon(L.divIcon({ className: "", iconSize: isz, iconAnchor: ian, html })); mk._h = html; } }
+    G.decorate(mk, m);
   }
   for (const [u, mk] of mks) if (!seen.has(u)) { mk.remove(); mks.delete(u); }
   $("bAll").hidden = !mks.size;

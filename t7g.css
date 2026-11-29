@@ -96,13 +96,18 @@
 #t7gBadge[hidden] { display: none; }
 
 /* Bike-Icons */
-.t7g-bk { position: relative; width: 56px; height: 40px; filter: drop-shadow(0 2px 3px rgba(0,0,0,.55)); }
-.t7g-bk svg { width: 56px; height: 40px; display: block; transition: transform .3s; }
-.t7g-bk em { position: absolute; top: 38px; left: 50%; transform: translateX(-50%); font: 800 12px "Inter", system-ui, sans-serif; font-style: normal; color: #111; background: rgba(255,255,255,.94); padding: 1px 6px; border-radius: 8px; white-space: nowrap; }
-.t7g-bk.out em { background: #d92626; color: #fff; animation: t7gpulse 1s infinite; }
+.t7g-bk { position: relative; width: 64px; height: 40px; }
+.t7g-bk .bkw { width: 64px; height: 40px; transition: transform .35s ease; filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.45)); }
+.t7g-bk .bkw.fl { transform: scaleX(-1); }
+.t7g-bk svg { width: 64px; height: 40px; display: block; }
+.t7g-bk em, .t7g-mk em { position: absolute; top: 39px; left: 50%; transform: translateX(-50%); font: 800 12px "Inter", system-ui, sans-serif; font-style: normal; color: #fff; padding: 2px 7px; border-radius: 8px; white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.35); text-shadow: 0 1px 1px rgba(0,0,0,.25); }
+.t7g-mk em { top: 33px; background: rgba(20,24,30,.85); }
+.t7g-bk em b, .t7g-mk em b { font-weight: 800; opacity: .9; }
+.t7g-bk.out em { outline: 2px solid #fff; animation: t7gpulse 1s infinite; }
+.t7g-bk.out .bkw { filter: drop-shadow(0 0 4px #d92626) drop-shadow(0 0 2px #d92626); }
 .t7g-bk.old { opacity: .45; }
-.t7g-bk.me em { background: #ffd84d; }
-.g-m > i.bk { background: var(--g-tile2); border-radius: 12px; width: 52px; height: 40px; } .g-m > i.bk svg { width: 50px; height: 36px; }
+.t7g-bk.me em { outline: 2px solid #ffd84d; }
+.g-m > i.bk { background: var(--g-tile2); border-radius: 12px; width: 58px; height: 40px; } .g-m > i.bk svg { width: 56px; height: 36px; }
 .g-bkprev { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: var(--g-tile); border-radius: 14px; }
 .g-bkprev svg { width: 84px; height: 60px; flex: none; } .g-bkprev span { font-weight: 800; font-size: 16px; }
 .g-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
