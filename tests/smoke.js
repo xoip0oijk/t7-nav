@@ -18,16 +18,16 @@ const check = (name, ok, info = "") => { results.push(`${ok ? "OK  " : "FAIL"} $
   const noOverflow = (p, sel) => p.evaluate((s) => [...document.querySelectorAll(s)].filter((e) => e.offsetParent && (e.scrollWidth > e.clientWidth + 2)).map((e) => e.id || e.className).slice(0, 5), sel);
 
   // ---------- 1) Querformat: App wie bisher + neue Knöpfe
-  let p = await mk(844, 390); await p.goto(url); await p.waitForTimeout(1200);
+  let p = await mk(1180, 720); await p.goto(url + "?phone=0"); await p.waitForTimeout(1200);
   check("quer: App startet ohne Skriptfehler", p.errs.length === 0, p.errs.join(" | "));
   check("quer: Design wie die APK ist Standard", await p.evaluate(() => !document.getElementById("app").classList.contains("x-rally")));
   check("quer: Knöpfe Enduro/Tools in der Statuszeile", (await p.locator(".xpill").count()) === 2);
   check("quer: Statuszeile läuft nicht über", await p.evaluate(() => { const s = document.querySelector(".status"); return s.scrollWidth <= s.clientWidth + 1; }));
   await p.evaluate(() => window.T7webSim(50.9172, 7.9415, 23, 80)); await p.waitForTimeout(1500);
   await p.screenshot({ path: path.join(OUT, "quer-home.png") });
-  for (const pg of ["karte", "road", "car", "stats", "lib", "setup"]) { await p.click(`[data-page="${pg}"]`); await p.waitForTimeout(350); if (pg === "setup") await p.screenshot({ path: path.join(OUT, "quer-setup.png") }); }
-  check("quer: alle 7 Seiten lassen sich öffnen", await p.evaluate(() => document.getElementById("p-setup").classList.contains("on")) && p.errs.length === 0, p.errs.join(" | "));
-  await p.click(".xpill.go"); await p.waitForTimeout(700);
+  for (const pg of ["karte", "road", "car", "stats", "gadgets", "lib", "setup"]) { await p.click(`[data-page="${pg}"]`); await p.waitForTimeout(350); if (pg === "setup") await p.screenshot({ path: path.join(OUT, "quer-setup.png") }); }
+  check("quer: alle 8 Seiten lassen sich öffnen", await p.evaluate(() => document.getElementById("p-setup").classList.contains("on")) && p.errs.length === 0, p.errs.join(" | "));
+  await p.evaluate(() => window.T7webSim(50.9173, 7.9416, 23, 80)); await p.click(".xpill.go"); await p.waitForTimeout(700);
   check("quer: Enduro öffnet und bekommt GPS aus der App", (await p.textContent("#xeGps")).includes("GPS ±"), await p.textContent("#xeGps"));
   check("quer: Tempo aus der App wird angezeigt", (await p.textContent("#xeSpd")) === "23", await p.textContent("#xeSpd"));
   await p.screenshot({ path: path.join(OUT, "quer-enduro.png") });
@@ -45,8 +45,11 @@ const check = (name, ok, info = "") => { results.push(`${ok ? "OK  " : "FAIL"} $
 
   // ---------- 2) Hochkant (iPhone): Hardenduro-Modus
   p = await mk(390, 844); await p.goto(url + "?xdemo=1"); await p.waitForTimeout(1500);
-  check("hochkant: Hardenduro öffnet automatisch", await p.evaluate(() => document.getElementById("xroot").classList.contains("on") && !!document.querySelector(".xe")));
-  check("hochkant: Hinweis „quer halten“ ist ausgeblendet", await p.evaluate(() => getComputedStyle(document.getElementById("t7rotate")).display === "none"));
+  check("Handy: Fahrer-Ansicht der App ist da, mit Knopf „Enduro“", await p.evaluate(() => !document.getElementById("phone").hidden && document.querySelectorAll("#phone .pbtns button").length === 5 && !document.querySelector(".xe")));
+  check("Handy: fünf Knöpfe passen nebeneinander", await p.evaluate(() => [...document.querySelectorAll("#phone .pbtns button")].every((b) => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().width >= 60)));
+  await p.screenshot({ path: path.join(OUT, "hoch-fahrer.png") });
+  await p.click("#phBEnduro"); await p.waitForTimeout(500);
+  check("Handy: „Enduro“ öffnet den Hardenduro-Modus", await p.evaluate(() => !!document.querySelector(".xe")));
   // GPX-Track laden (über die App-Schnittstelle, wie ein Import) und abfahren
   await p.click('.xe-btns [data-a="gpx"]'); await p.waitForTimeout(400);
   check("GPX-Menü: Import und Beispiel-Runde angeboten", /importieren/.test(await p.textContent(".xsheet")) && /Beispiel-Runde/.test(await p.textContent(".xsheet")));
@@ -79,7 +82,7 @@ const check = (name, ok, info = "") => { results.push(`${ok ? "OK  " : "FAIL"} $
   await p.screenshot({ path: path.join(OUT, "hoch-standort.png") }); await p.mouse.click(195, 40);
   const gpx = await p.evaluate(() => window.T7X.gpxText());
   check("GPX: enthält Spur und Wegpunkt", gpx.includes("<trkpt") && gpx.includes("<wpt") && gpx.trim().endsWith("</gpx>"));
-  await p.reload(); await p.waitForTimeout(1200);
+  await p.reload(); await p.waitForTimeout(1200); await p.click("#phBEnduro"); await p.waitForTimeout(300);
   check("hochkant: Aufnahme und Track überstehen ein Neuladen", await p.evaluate(() => { const s = window.T7X.state(); return s.T.on && s.T.pts.length >= 3 && s.T.marks.length === 1 && s.RT && s.RT.rev && s.RT.pts.length === 241; }));
   await p.click('[data-a="tools"]'); await p.waitForTimeout(300); await p.screenshot({ path: path.join(OUT, "hoch-tools.png"), fullPage: false });
   await p.click('[data-a="chk"] >> nth=0'); await p.click('[data-a="pr"] >> nth=0'); await p.click('[data-a="press"] >> nth=2');
@@ -87,15 +90,15 @@ const check = (name, ok, info = "") => { results.push(`${ok ? "OK  " : "FAIL"} $
   const sun = await p.evaluate(() => { const s = window.T7X.sunTimes(50.92, 7.94, new Date("2026-06-21T12:00:00+02:00")); return [s.rise.toISOString(), s.set.toISOString()]; });
   check("Tageslicht: 21. Juni bei Siegen ≈ 05:15–21:45 Uhr", Math.abs(new Date(sun[0]) - new Date("2026-06-21T03:15:00Z")) < 6e5 && Math.abs(new Date(sun[1]) - new Date("2026-06-21T19:45:00Z")) < 6e5, sun.join(" / "));
   check("hochkant: keine Skriptfehler", p.errs.length === 0, p.errs.join(" | "));
-  // drehen: hochkant -> quer schließt den automatisch geöffneten Modus
-  await p.click('[data-a="enduro"]'); await p.setViewportSize({ width: 844, height: 390 }); await p.waitForTimeout(500);
-  check("Drehen auf quer: zurück zur normalen App", !(await p.evaluate(() => document.getElementById("xroot").classList.contains("on"))));
-  await p.setViewportSize({ width: 390, height: 844 }); await p.waitForTimeout(500);
-  check("Drehen auf hochkant: Hardenduro wieder da", await p.evaluate(() => !!document.querySelector(".xe")));
+  await p.click('[data-a="enduro"]'); await p.click('[data-a="close"]');
+  check("Handy: Schließen führt zurück zur Fahrer-Ansicht", await p.evaluate(() => !document.getElementById("xroot").classList.contains("on") && !document.getElementById("phone").hidden));
+  await p.setViewportSize({ width: 844, height: 390 }); await p.waitForTimeout(400); await p.click("#phBEnduro"); await p.waitForTimeout(600);
+  check("Handy quer: Hardenduro passt", (await noOverflow(p, ".xe .xnum, .xe-btns button")).length === 0 && await p.evaluate(() => document.querySelector(".xe-btns").getBoundingClientRect().bottom <= innerHeight + 1 && document.querySelector(".xe-map").getBoundingClientRect().width > innerWidth * .5));
+  await p.screenshot({ path: path.join(OUT, "quer-enduro-handy.png") });
   await p.context().close();
 
   // ---------- 3) kleines iPhone (SE) hochkant + Tagfarben
-  p = await mk(375, 667); await p.goto(url + "?xdemo=1"); await p.waitForTimeout(2500);
+  p = await mk(375, 667); await p.goto(url + "?xdemo=1"); await p.waitForTimeout(1500); await p.click("#phBEnduro"); await p.waitForTimeout(1200);
   check("iPhone SE: passt ohne Überlauf", (await noOverflow(p, ".xe .xnum, .xe-btns button")).length === 0 && await p.evaluate(() => document.querySelector(".xe-btns").getBoundingClientRect().bottom <= innerHeight + 1), JSON.stringify(await noOverflow(p, ".xe .xnum, .xe-btns button")));
   check("iPhone SE: Werte werden nicht abgeschnitten", await p.evaluate(() => ["xePitch", "xeRoll", "xeNavD", "xeSpd", "xeHead"].every((id) => { const e = document.getElementById(id).getBoundingClientRect(), c = document.getElementById(id).closest(".xcard").getBoundingClientRect(); return e.bottom <= c.bottom + 1 && e.top >= c.top - 1; })));
   await p.screenshot({ path: path.join(OUT, "hoch-enduro-se.png") });

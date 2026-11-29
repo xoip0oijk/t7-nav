@@ -172,3 +172,7 @@ body.x-pe #t7rotate { display: none !important; }
 .xtoast { position: absolute; left: 50%; top: calc(max(8px, env(safe-area-inset-top)) + 52px); transform: translateX(-50%); z-index: 6; background: var(--x-fg); color: var(--x-bg); font-size: 15px; font-weight: 800; padding: 10px 18px; border-radius: 99px; max-width: 92%; text-align: center; pointer-events: none; opacity: 0; transition: opacity .2s; }
 .xtoast.on { opacity: 1; }
 #t7rotate .xrot { margin-top: 8px; border: 0; border-radius: 14px; background: #1474ff; color: #fff; font: 800 18px -apple-system, sans-serif; padding: 16px 22px; }
+/* Fahrer-Ansicht der App: Platz für den fünften Knopf */
+#phone .pbtns.x5 { grid-template-columns: repeat(5, 1fr); gap: 6px; }
+#phone .pbtns.x5 button { font-size: 14px; }
+#phone #phBEnduro { background: var(--a-acc); color: #fff; }

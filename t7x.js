@@ -159,16 +159,19 @@ function open(view) {
   if (view === "enduro") { if (!needsAsk()) listenSensors(); }
   paint();
 }
+const hasPhone = () => !!$("phone");   // die App hat auf dem Handy eine eigene Fahrer-Ansicht (auch hochkant)
+const autoPortrait = () => CFG.portrait && !hasPhone();
 function close() {
-  if (isPortrait() && CFG.portrait) { if (X.view !== "enduro") open("enduro"); else xtoast("Für Karte & Navigation das iPhone quer drehen"); return; }
+  if (isPortrait() && autoPortrait()) { if (X.view !== "enduro") open("enduro"); else xtoast("Für Karte & Navigation das iPhone quer drehen"); return; }
   X.view = null; if (root) { root.classList.remove("on"); root.innerHTML = ""; }
 }
 function syncOrientation() {
   const p = isPortrait();
-  document.body.classList.toggle("x-pe", p && CFG.portrait);
-  if (p && CFG.portrait && !X.view) open("enduro");
+  const ap = autoPortrait();
+  document.body.classList.toggle("x-pe", p && ap);
+  if (p && ap && !X.view) open("enduro");
   else if (!p && X.view === "enduro" && X.auto) close();
-  X.auto = p && CFG.portrait;
+  X.auto = p && ap;
 }
 
 // ---------------------------------------------------------------- GPX-Track (aus der App abgegriffen) & Führung
@@ -382,7 +385,7 @@ function toolsHtml() {
     </div>
     <div class="xcard"><h3>Design &amp; Verhalten</h3>
       <div><div class="xlbl" style="margin-bottom:6px">Design der App</div><div class="xseg"><button class="${CFG.design !== "rally" ? "on" : ""}" data-a="design" data-v="klassik">Wie die APK</button><button class="${CFG.design === "rally" ? "on" : ""}" data-a="design" data-v="rally">Rally (dunkle Leiste)</button></div></div>
-      <div><div class="xlbl" style="margin-bottom:6px">iPhone hochkant</div><div class="xseg"><button class="${CFG.portrait ? "on" : ""}" data-a="portrait" data-v="1">Hardenduro-Modus</button><button class="${CFG.portrait ? "" : "on"}" data-a="portrait" data-v="0">Hinweis „quer halten“</button></div></div>
+      <div ${hasPhone() ? "hidden" : ""}><div class="xlbl" style="margin-bottom:6px">iPhone hochkant</div><div class="xseg"><button class="${CFG.portrait ? "on" : ""}" data-a="portrait" data-v="1">Hardenduro-Modus</button><button class="${CFG.portrait ? "" : "on"}" data-a="portrait" data-v="0">Hinweis „quer halten“</button></div></div>
       <div><div class="xlbl" style="margin-bottom:6px">Ausprobieren ohne Fahren</div><div class="xseg"><button class="${X.demo ? "on" : ""}" data-a="demo" data-v="1">Demo-Fahrt an</button><button class="${X.demo ? "" : "on"}" data-a="demo" data-v="0">aus</button></div></div>
       <div><div class="xlbl" style="margin-bottom:6px">Neigungsmesser</div><div class="row"><button class="xbtn grow" data-a="zero">Jetzige Lage als „eben“ setzen</button></div></div>
       <p>Tag-/Nachtfarben, Rotlicht und alles Weitere stellst du wie gewohnt im Setup ein.</p>
@@ -561,10 +564,20 @@ function init() {
   }
   const rot = $("t7rotate");
   if (rot && !rot.querySelector(".xrot")) { const b = document.createElement("button"); b.className = "xrot"; b.textContent = "Hardenduro-Modus öffnen"; b.addEventListener("click", () => { CFG.portrait = true; saveCfg(); syncOrientation(); askSensors(); }); rot.appendChild(b); }
+  setTimeout(phoneButton, 60); setTimeout(phoneButton, 800);
   window.matchMedia("(orientation: portrait)").addEventListener("change", syncOrientation);
   window.addEventListener("resize", () => { if (X.view) paint(); });
   syncOrientation();
   if (/[?&]xdemo=1/.test(location.search)) demo(true);
+}
+// Fahrer-Ansicht der App (Handy): fünfter Knopf „Enduro“ neben Menü, Ziel, Aufnahme, Mehr
+function phoneButton() {
+  const row = document.querySelector("#phone .pbtns"); if (!row || $("phBEnduro")) return;
+  const b = document.createElement("button"); b.id = "phBEnduro"; b.innerHTML = "<span>⛰</span>Enduro";
+  b.addEventListener("click", (e) => { e.stopPropagation(); open("enduro"); if (needsAsk() && !listening) askSensors(); });
+  row.insertBefore(b, $("phBMore")); row.classList.add("x5");
+  if (X.view === "enduro" && X.auto) { X.view = null; root.classList.remove("on"); root.innerHTML = ""; }   // Fahrer-Ansicht hat Vorrang vor dem automatischen Öffnen
+  syncOrientation();
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 })();
