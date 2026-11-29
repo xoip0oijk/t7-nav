@@ -828,7 +828,7 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
 
 </div>
 <div id="t7rotate"><div style="font-size:64px">⟲</div>iPhone bitte quer halten<br><small style="opacity:.6;font-weight:500">T7 Nav ist für das Querformat gebaut</small></div>
-<script>/* t7x: Design „Rally“ vor dem Start setzen (abschaltbar unter Tools → Design) */try{if((JSON.parse(localStorage.getItem("t7x_cfg")||"{}").design||"rally")!=="klassik")document.getElementById("app").classList.add("x-rally")}catch(e){}</script>
+<script>/* t7x: wahlweises Design „Rally“ vor dem Start setzen (Tools → Design) */try{if(JSON.parse(localStorage.getItem("t7x_cfg")||"{}").design==="rally")document.getElementById("app").classList.add("x-rally")}catch(e){}</script>
 <script src="web-bridge.js"></script>
 <script src="app.js"></script>
 <script src="t7x.js"></script>

@@ -24,7 +24,7 @@ const WIND = ["N", "NO", "O", "SO", "S", "SW", "W", "NW"], WINDL = ["Nord", "Nor
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
 // ---------------------------------------------------------------- Einstellungen & Zustand
-const CFG = Object.assign({ design: "rally", portrait: true, press: 0 }, LS.get("t7x_cfg", {}));
+const CFG = Object.assign({ design: "klassik", portrait: true, press: 0, zoom: 2, map: "topo" }, LS.get("t7x_cfg", {}));
 const saveCfg = () => LS.set("t7x_cfg", CFG);
 const PRESS_DEF = [   // Reifendruck-Merker: Richtwerte, frei änderbar
   { n: "Straße", f: 2.25, r: 2.5 },
@@ -50,6 +50,7 @@ function onGps(g) {
   if (g.brg != null && (g.spd || 0) > 4) X.head = g.brg;
   if (!X.lastPos || distM(X.lastPos[0], X.lastPos[1], g.lat, g.lon) > 200) { X.lastPos = [+g.lat.toFixed(5), +g.lon.toFixed(5)]; LS.set("t7x_pos", X.lastPos); }
   if (T.on) record(g, t);
+  updateNav(g);
 }
 function record(g, t) {
   const dt = X.lastT ? Math.min(5, (t - X.lastT) / 1000) : 0; X.lastT = t;
@@ -74,6 +75,13 @@ function hookApp() {
   const t7 = window.T7; if (!t7 || t7.__x) return !!t7;
   const up = t7.update; t7.__x = true;
   t7.update = function (json) { try { const j = typeof json === "string" ? JSON.parse(json) : json; if (j && j.gps) onGps(j.gps); } catch (e) { console.warn("t7x", e); } return up.apply(this, arguments); };
+  const sr = t7.setRoute; t7.setRoute = function (json) { try { setRt(typeof json === "string" ? JSON.parse(json) : json); } catch (e) { console.warn("t7x", e); } return sr.apply(this, arguments); };
+  const ct = t7.chooseTrack; t7.chooseTrack = function (json) {
+    if (!X.view) return ct.apply(this, arguments);
+    const j = typeof json === "string" ? JSON.parse(json) : json;
+    sheet(`${j.file}: ${j.tracks.length} Strecken`, "", j.tracks.map((t) => ({ icon: String(t.i + 1), label: t.name, sub: de(t.km, 1) + " km", fn: () => { window.Android && window.Android.selectTrack(t.i); } })));
+  };
+  if (!RT) setRt(LS.get("t7web_route", null));
   return true;
 }
 
@@ -163,83 +171,140 @@ function syncOrientation() {
   X.auto = p && CFG.portrait;
 }
 
+// ---------------------------------------------------------------- GPX-Track (aus der App abgegriffen) & Führung
+let RT = null, NAV = null, navKey = "";
+function nearest(lat, lon, a, b) {   // nächster Punkt auf den Teilstücken a..b des Tracks
+  const k = Math.cos(lat * RAD) * 111320, ky = 110540, P = RT.pts; let best = null, bo = 1e18;
+  for (let i = a; i < b; i++) {
+    const p = P[i], q = P[i + 1], ax = (p[1] - lon) * k, ay = (p[0] - lat) * ky, dx = (q[1] - p[1]) * k, dy = (q[0] - p[0]) * ky, l2 = dx * dx + dy * dy;
+    const t = l2 ? clamp(-(ax * dx + ay * dy) / l2, 0, 1) : 0, x = ax + dx * t, y = ay + dy * t, o = x * x + y * y;
+    if (o < bo) { bo = o; best = { i, t }; }
+  }
+  const p = P[best.i], q = P[best.i + 1], t = best.t;
+  return { i: best.i, off: Math.sqrt(bo), d: RT.cum[best.i] + (RT.cum[best.i + 1] - RT.cum[best.i]) * t, lat: p[0] + (q[0] - p[0]) * t, lon: p[1] + (q[1] - p[1]) * t };
+}
+function setRt(j, keepRev) {
+  NAV = null; navKey = "";
+  if (!j || !j.pts || j.pts.length < 2) { RT = null; return; }
+  let pts = j.pts.map((p) => [+p[0], +p[1]]).filter((p) => isFinite(p[0]) && isFinite(p[1])); if (pts.length < 2) { RT = null; return; }
+  const name = j.name || "GPX-Track", rev = keepRev ? !!j.rev : LS.get("t7x_rev", "") === name;
+  if (rev) pts = pts.slice().reverse();
+  const cum = new Float64Array(pts.length); for (let i = 1; i < pts.length; i++) cum[i] = cum[i - 1] + distM(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]);
+  RT = { name, rev, src: j.pts, srcW: j.wpts || [], pts, cum, L: cum[pts.length - 1], wpts: [] };
+  for (const w of j.wpts || []) { if (!isFinite(w.lat) || !isFinite(w.lon)) continue; const n = nearest(w.lat, w.lon, 0, pts.length - 1); RT.wpts.push({ name: w.name || "Wegpunkt", lat: w.lat, lon: w.lon, d: n.off < 400 ? n.d : -1 }); }
+  RT.wpts.sort((a, b) => a.d - b.d); X.navMode = "gpx";
+}
+function reverseRt() { if (!RT) return; const rev = !RT.rev; LS.set("t7x_rev", rev ? RT.name : ""); setRt({ name: RT.name, pts: RT.src, wpts: RT.srcW, rev }, true); xtoast(rev ? "Track wird rückwärts gefahren" : "Track wieder in Originalrichtung"); }
+function updateNav(g) {
+  if (!RT) { NAV = null; return; }
+  const key = g.lat.toFixed(6) + g.lon.toFixed(6); if (key === navKey) return; navKey = key;
+  const n = RT.pts.length; let r = null;
+  if (NAV && NAV.off < 120) r = nearest(g.lat, g.lon, Math.max(0, NAV.i - 40), Math.min(n - 1, NAV.i + 160));   // erst in der Nähe der letzten Stelle suchen (Schleifen, Hin-und-zurück)
+  if (!r || r.off > 60) { const f = nearest(g.lat, g.lon, 0, n - 1); if (!r || f.off < r.off - 15) r = f; }
+  let j = r.i + 1; while (j < n - 1 && RT.cum[j] < r.d + 70) j++;
+  r.ahead = bearing(g.lat, g.lon, RT.pts[j][0], RT.pts[j][1]);
+  r.back = bearing(g.lat, g.lon, r.lat, r.lon);
+  r.left = RT.L - r.d; r.next = RT.wpts.find((w) => w.d > r.d + 25) || null;
+  NAV = r;
+}
+const gpxMode = () => !!RT && X.navMode !== "back";
+
 // ---------------------------------------------------------------- Hardenduro-Ansicht
+const ZOOMS = [80, 150, 300, 600, 1200, 2500, 5000, 10000];   // Meter von der Mitte bis zum seitlichen Rand
 function enduroHtml() {
   return `<div class="xe">
   <div class="xe-head"><button class="xbtn" data-a="close" aria-label="Schließen">✕</button><b>Hardenduro</b><span class="grow"></span><span class="st" id="xeGps">GPS …</span><span class="st" id="xeClock"></span><button class="xbtn" data-a="tools" aria-label="Werkzeuge">⚙</button></div>
-  <div class="xcard xe-speed">
+  <div class="xcard xe-top">
     <div class="xe-sp"><span class="xnum" id="xeSpd">--</span><small>KM/H</small></div>
-    <div class="xe-side"><div><span class="xlbl" id="xeHeadL">Kurs</span><span class="xnum" id="xeHead">--</span></div><div><span class="xlbl">Höhe</span><span class="xnum" id="xeAlt">--</span></div></div>
+    <div class="c"><span class="xlbl" id="xeHeadL">Kurs</span><span class="xnum" id="xeHead">--</span></div>
+    <div class="c"><span class="xlbl">Höhe</span><span class="xnum" id="xeAlt">--</span></div>
   </div>
-  <div class="xcard xe-tilt">
-    <div><div class="xlbl">Steigung</div><div class="xcv"><canvas id="xePitchC"></canvas></div><div class="val"><span class="xnum" id="xePitch">--</span><small id="xePitchP"></small></div></div>
-    <div><div class="xlbl">Schräglage</div><div class="xcv"><canvas id="xeRollC"></canvas></div><div class="val"><span class="xnum" id="xeRoll">--</span><small id="xeRollS"></small></div></div>
-    <button class="xe-zero" data-a="zero">NULLEN</button>
-    <div class="xe-sens" id="xeSens" hidden><div><button data-a="sens">Neigung &amp; Kompass einschalten</button><small>Einmal antippen – das iPhone fragt nach dem Bewegungssensor.</small></div></div>
+  <div class="xcard xe-map xcv"><canvas id="xeMap"></canvas>
+    <button class="xe-chip" id="xeName" data-a="gpx">Kein Track – tippen zum Laden</button>
+    <div class="xe-zoom"><button data-a="zin" aria-label="Hineinzoomen">+</button><button data-a="zout" aria-label="Herauszoomen">−</button><button data-a="mapStyle" id="xeStyle" aria-label="Karte ein/aus">▦</button></div>
+    <div class="xe-off" id="xeOff" hidden></div>
   </div>
-  <div class="xcard xe-back" data-a="target">
-    <div class="info"><div><div class="xlbl">Zurück zu</div><div class="tgt" id="xeTgt">Start</div></div>
-      <svg class="xe-arrow" id="xeArrow" viewBox="0 0 48 48"><path d="M24 4l14 34-14-8-14 8z" fill="currentColor"/></svg>
-      <div><div class="xnum" id="xeTgtD">--</div><div class="hint" id="xeTgtH">Tour starten, dann führt der Pfeil zurück</div></div></div>
-    <div class="mapc xcv"><canvas id="xeMap"></canvas></div>
+  <div class="xcard xe-nav" data-a="target">
+    <svg class="xe-arrow" id="xeArrow" viewBox="0 0 48 48"><path d="M24 4l14 34-14-8-14 8z" fill="currentColor"/></svg>
+    <div class="d"><span class="xlbl" id="xeNavL">Rest bis Ziel</span><span class="xnum" id="xeNavD">--</span></div>
+    <div class="s"><b id="xeNavS">–</b><span id="xeNavH"></span></div>
   </div>
   <div class="xcard xe-stats">
     <div><span class="xlbl">Fahrzeit</span><span class="xnum" id="xeTime">--</span></div>
     <div><span class="xlbl">Strecke</span><span class="xnum" id="xeDist">--</span></div>
     <div><span class="xlbl">Aufstieg</span><span class="xnum" id="xeUp">--</span></div>
-    <div><span class="xlbl">Max. Steigung</span><span class="xnum" id="xeMaxP">--</span></div>
+    <div data-a="sens"><span class="xlbl">Steigung</span><span class="xnum" id="xePitch">--</span></div>
+    <div data-a="sens"><span class="xlbl">Schräglage</span><span class="xnum" id="xeRoll">--</span></div>
     <div><span class="xlbl">Tageslicht</span><span class="xnum" id="xeSun">--</span></div>
-    <div><span class="xlbl" id="xeSwL">Sektion</span><span class="xnum" id="xeSw">--</span></div>
   </div>
   <div class="xe-btns">
-    <button data-a="tour" id="xeTour"><i>▶</i>Tour</button>
+    <button data-a="gpx" class="pri"><i>⌁</i>GPX</button>
+    <button data-a="tour" id="xeTour"><i>●</i>Aufnahme</button>
     <button data-a="mark"><i>⚑</i>Punkt</button>
-    <button data-a="lap" id="xeLap"><i>⏱</i>Sektion</button>
     <button data-a="sos" class="sos"><i>✚</i>Standort</button>
   </div></div>`;
 }
 function cv(id) { const c = $(id); if (!c) return null; const r = c.getBoundingClientRect(), d = Math.min(2, window.devicePixelRatio || 1), w = Math.round(r.width * d), h = Math.round(r.height * d); if (!w || !h) return null; if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } const g = c.getContext("2d"); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, r.width, r.height); return { g, w: r.width, h: r.height }; }
 const css = (k) => getComputedStyle(root).getPropertyValue(k).trim();
 const tiltCol = (deg, a, w) => Math.abs(deg) >= w ? "warn" : Math.abs(deg) >= a ? "amber" : "";
-function drawTilt(id, deg, kind) {
-  const c = cv(id); if (!c) return; const { g, w, h } = c, r = Math.max(10, Math.min(w / 2, h) - 6), cx = w / 2, cy = h / 2 + r * .32;
-  const col = { line: css("--x-line"), fg: css("--x-fg"), dim: css("--x-dim"), acc: css("--x-acc"), amber: css("--x-amber"), warn: css("--x-warn") };
-  g.lineCap = "round";
-  for (let a = -60; a <= 60; a += 10) { const t = (a - 90) * RAD, big = a % 30 === 0; g.strokeStyle = Math.abs(a) >= 40 ? col.warn : Math.abs(a) >= 30 ? col.amber : col.dim; g.lineWidth = big ? 3 : 1.5; g.beginPath(); g.moveTo(cx + Math.cos(t) * r, cy + Math.sin(t) * r); g.lineTo(cx + Math.cos(t) * (r - (big ? 10 : 6)), cy + Math.sin(t) * (r - (big ? 10 : 6))); g.stroke(); }
-  if (deg == null) return;
-  const d = clamp(deg, -70, 70), lvl = kind === "p" ? tiltCol(deg, 20, 30) : tiltCol(deg, 25, 35), c2 = lvl ? col[lvl] : col.acc;
-  g.save(); g.translate(cx, cy); g.rotate((kind === "p" ? -d : d) * RAD);
-  g.strokeStyle = c2; g.lineWidth = 5; g.beginPath(); g.moveTo(-r * .78, 0); g.lineTo(r * .78, 0); g.stroke();
-  g.fillStyle = c2;
-  if (kind === "p") { g.beginPath(); g.arc(-r * .42, -r * .12, r * .12, 0, 7); g.arc(r * .42, -r * .12, r * .12, 0, 7); g.fill(); g.lineWidth = 4; g.beginPath(); g.moveTo(-r * .42, -r * .12); g.lineTo(-r * .05, -r * .34); g.lineTo(r * .42, -r * .12); g.moveTo(-r * .05, -r * .34); g.lineTo(r * .25, -r * .4); g.stroke(); }
-  else { g.lineWidth = 6; g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -r * .7); g.stroke(); g.beginPath(); g.arc(0, -r * .7, r * .1, 0, 7); g.fill(); g.lineWidth = 4; g.beginPath(); g.moveTo(-r * .3, -r * .52); g.lineTo(r * .3, -r * .52); g.stroke(); }
-  g.restore();
-}
 function target() {
   if (T.tgt >= 0 && T.marks[T.tgt]) { const m = T.marks[T.tgt]; return { lat: m.lat, lon: m.lon, name: MARKS[m.k][1] + (m.n ? " " + m.n : "") }; }
   if (T.pts.length) return { lat: T.pts[0][0], lon: T.pts[0][1], name: "Start" };
   return null;
 }
-function drawMap(tg, hd) {
-  const c = cv("xeMap"); if (!c) return; const { g, w, h } = c, me = X.gps || (T.pts.length ? { lat: T.pts[T.pts.length - 1][0], lon: T.pts[T.pts.length - 1][1] } : null);
-  const col = { dim: css("--x-dim"), fg: css("--x-fg"), acc: css("--x-acc"), blue: css("--x-blue"), line: css("--x-line"), ok: css("--x-ok") };
-  if (!me) { g.fillStyle = col.dim; g.font = "600 13px sans-serif"; g.textAlign = "center"; g.fillText("Warte auf GPS …", w / 2, h / 2); return; }
-  const k = Math.cos(me.lat * RAD) * 111320, rot = -(hd || 0) * RAD, cx = w / 2, cy = h * .6;
-  let far = 60; if (tg) far = Math.max(far, distM(me.lat, me.lon, tg.lat, tg.lon)); const n = T.pts.length; for (let i = Math.max(0, n - 60); i < n; i++) far = Math.max(far, Math.min(400, distM(me.lat, me.lon, T.pts[i][0], T.pts[i][1])));
-  const sc = (Math.min(cx, cy, h - cy) - 14) / far;
-  const P = (la, lo) => { const x = (lo - me.lon) * k * sc, y = -(la - me.lat) * 110540 * sc; return [cx + x * Math.cos(rot) - y * Math.sin(rot), cy + x * Math.sin(rot) + y * Math.cos(rot)]; };
-  // Maßstabsring
-  const ring = [25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000].find((m) => m * sc > Math.min(w, h) * .22) || 50000;
-  g.strokeStyle = col.line; g.lineWidth = 1; g.beginPath(); g.arc(cx, cy, ring * sc, 0, 7); g.stroke(); g.fillStyle = col.dim; g.font = "700 11px sans-serif"; g.textAlign = "left"; g.fillText(fmtDist(ring), 6, h - 6);
-  // Nordmarke
-  const np = [cx + Math.sin(rot) * 1e-9, 0]; g.save(); g.translate(w - 16, 16); g.rotate(rot); g.fillStyle = col.dim; g.beginPath(); g.moveTo(0, -9); g.lineTo(5, 6); g.lineTo(-5, 6); g.fill(); g.restore(); void np;
-  if (n > 1) { g.strokeStyle = col.blue; g.lineWidth = 3; g.lineJoin = "round"; g.beginPath(); const step = Math.max(1, Math.floor(n / 800)); for (let i = 0; i < n; i += step) { const [x, y] = P(T.pts[i][0], T.pts[i][1]); if (i) g.lineTo(x, y); else g.moveTo(x, y); } const [lx, ly] = P(T.pts[n - 1][0], T.pts[n - 1][1]); g.lineTo(lx, ly); g.stroke(); }
-  if (tg) { const [tx, ty] = P(tg.lat, tg.lon); g.setLineDash([5, 6]); g.strokeStyle = col.acc; g.lineWidth = 2; g.beginPath(); g.moveTo(cx, cy); g.lineTo(tx, ty); g.stroke(); g.setLineDash([]); }
+// Kartenkacheln (Topo, wie in der App; der Service Worker hält sie für unterwegs im Speicher)
+const TILE = {}; let tileN = 0;
+function tileImg(z, x, y) {
+  const k = `${z}/${x}/${y}`; let t = TILE[k];
+  if (!t) { if (tileN > 260) { for (const q in TILE) delete TILE[q]; tileN = 0; } t = TILE[k] = new Image(); tileN++; t.src = `https://tile.opentopomap.org/${k}.png`; }
+  return t.complete && t.naturalWidth ? t : null;
+}
+const mercX = (lon) => (lon + 180) / 360, mercY = (lat) => (1 - Math.log(Math.tan(lat * RAD) + 1 / Math.cos(lat * RAD)) / Math.PI) / 2;
+function drawMap(hd) {
+  const c = cv("xeMap"); if (!c) return; const { g, w, h } = c;
+  const col = { dim: css("--x-dim"), fg: css("--x-fg"), bg: css("--x-bg"), card: css("--x-card"), acc: css("--x-acc"), line: css("--x-line"), ok: css("--x-ok"), warn: css("--x-warn") };
+  const gp = X.gps && X.gps.lat != null ? X.gps : null, nT = T.pts.length;
+  const me = gp || (nT ? { lat: T.pts[nT - 1][0], lon: T.pts[nT - 1][1] } : RT ? { lat: RT.pts[0][0], lon: RT.pts[0][1] } : X.lastPos ? { lat: X.lastPos[0], lon: X.lastPos[1] } : null);
+  if (!me) { g.fillStyle = col.dim; g.font = "600 14px sans-serif"; g.textAlign = "center"; g.fillText("Warte auf GPS …", w / 2, h / 2); return; }
+  const zoomM = ZOOMS[clamp(CFG.zoom, 0, ZOOMS.length - 1)], sc = (w / 2) / zoomM, rot = -(hd || 0) * RAD, cx = w / 2, cy = h * .62;
+  const mx = mercX(me.lon), my = mercY(me.lat), k = sc * 40075016.686 * Math.cos(me.lat * RAD), cr = Math.cos(rot), sr = Math.sin(rot);
+  const P = (la, lo) => { const x = (mercX(lo) - mx) * k, y = (mercY(la) - my) * k; return [cx + x * cr - y * sr, cy + x * sr + y * cr]; };
+  if (CFG.map !== "aus") {
+    let z = clamp(Math.round(Math.log2(k / 256)), 3, 17), n = 2 ** z, ts = k / n; const R = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy));
+    while (z > 3 && (2 * R / ts + 1) ** 2 > 42) { z--; n = 2 ** z; ts = k / n; }
+    g.save(); g.translate(cx, cy); g.rotate(rot); if (root.classList.contains("x-light") === false) g.globalAlpha = .5;
+    for (let tx = Math.floor(mx * n - R / ts); tx <= Math.floor(mx * n + R / ts); tx++) for (let ty = Math.floor(my * n - R / ts); ty <= Math.floor(my * n + R / ts); ty++) {
+      if (ty < 0 || ty >= n) continue; const im = tileImg(z, ((tx % n) + n) % n, ty); if (im) g.drawImage(im, (tx / n - mx) * k, (ty / n - my) * k, ts + .6, ts + .6);
+    }
+    g.restore();
+  }
+  g.lineJoin = "round"; g.lineCap = "round";
+  const path = (pts, a, b, step) => { g.beginPath(); let first = true; for (let i = a; i <= b; i += step) { const [x, y] = P(pts[i][0], pts[i][1]); if (first) { g.moveTo(x, y); first = false; } else g.lineTo(x, y); } if ((b - a) % step) { const [x, y] = P(pts[b][0], pts[b][1]); g.lineTo(x, y); } };
+  if (nT > 1) { path(T.pts, 0, nT - 1, Math.max(1, Math.floor(nT / 900))); g.setLineDash([2, 7]); g.strokeStyle = col.fg; g.lineWidth = 3; g.stroke(); g.setLineDash([]); }
+  if (RT) {
+    const n = RT.pts.length, step = Math.max(1, Math.floor(2.5 / sc / (RT.L / n || 1))), at = NAV ? NAV.i : 0;
+    path(RT.pts, 0, n - 1, step); g.strokeStyle = col.card; g.lineWidth = 9; g.stroke();
+    if (at > 0) { path(RT.pts, 0, at, step); g.strokeStyle = col.dim; g.lineWidth = 5; g.stroke(); }
+    path(RT.pts, at, n - 1, step); g.strokeStyle = col.acc; g.lineWidth = 5; g.stroke();
+    g.font = "800 12px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    for (const wp of RT.wpts) { const [x, y] = P(wp.lat, wp.lon); if (x < -20 || y < -20 || x > w + 20 || y > h + 20) continue; g.fillStyle = col.card; g.beginPath(); g.arc(x, y, 7, 0, 7); g.fill(); g.fillStyle = col.acc; g.beginPath(); g.arc(x, y, 4.5, 0, 7); g.fill(); if (zoomM <= 600) { g.font = "700 12px sans-serif"; g.textAlign = "left"; g.lineWidth = 3; g.strokeStyle = col.card; g.strokeText(wp.name.slice(0, 22), x + 10, y); g.fillStyle = col.fg; g.fillText(wp.name.slice(0, 22), x + 10, y); g.textAlign = "center"; g.font = "800 12px sans-serif"; } }
+    const dot = (p, ch, c2) => { const [x, y] = P(p[0], p[1]); g.fillStyle = c2; g.beginPath(); g.arc(x, y, 11, 0, 7); g.fill(); g.fillStyle = "#fff"; g.fillText(ch, x, y + 1); };
+    dot(RT.pts[n - 1], "Z", col.fg === "#fff" ? col.dim : "#111"); dot(RT.pts[0], "S", col.ok);
+    if (gp && NAV && NAV.off > 35 && gpxMode()) { const [x, y] = P(NAV.lat, NAV.lon); g.setLineDash([6, 6]); g.strokeStyle = col.warn; g.lineWidth = 3; g.beginPath(); g.moveTo(cx, cy); g.lineTo(x, y); g.stroke(); g.setLineDash([]); }
+  }
   g.font = "800 12px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
-  T.marks.forEach((m, i) => { const [x, y] = P(m.lat, m.lon); g.fillStyle = i === T.tgt ? col.acc : col.fg; g.beginPath(); g.arc(x, y, 9, 0, 7); g.fill(); g.fillStyle = css("--x-bg"); g.fillText(MARKS[m.k][0], x, y + 1); });
-  if (n) { const [x, y] = P(T.pts[0][0], T.pts[0][1]); g.fillStyle = T.tgt < 0 ? col.acc : col.ok; g.beginPath(); g.arc(x, y, 10, 0, 7); g.fill(); g.fillStyle = "#fff"; g.fillText("S", x, y + 1); }
+  const tg = !gpxMode() ? target() : null;
+  if (tg && gp) { const [x, y] = P(tg.lat, tg.lon); g.setLineDash([5, 6]); g.strokeStyle = col.acc; g.lineWidth = 2.5; g.beginPath(); g.moveTo(cx, cy); g.lineTo(x, y); g.stroke(); g.setLineDash([]); }
+  T.marks.forEach((m, i) => { const [x, y] = P(m.lat, m.lon); g.fillStyle = i === T.tgt && !gpxMode() ? col.acc : col.fg; g.beginPath(); g.arc(x, y, 10, 0, 7); g.fill(); g.fillStyle = col.bg; g.fillText(MARKS[m.k][0], x, y + 1); });
+  if (nT && !RT) { const [x, y] = P(T.pts[0][0], T.pts[0][1]); g.fillStyle = col.ok; g.beginPath(); g.arc(x, y, 11, 0, 7); g.fill(); g.fillStyle = "#fff"; g.fillText("S", x, y + 1); }
   g.textBaseline = "alphabetic";
-  g.fillStyle = col.fg; g.beginPath(); g.moveTo(cx, cy - 11); g.lineTo(cx + 8, cy + 9); g.lineTo(cx, cy + 4); g.lineTo(cx - 8, cy + 9); g.closePath(); g.fill();
+  // eigene Position
+  g.fillStyle = col.card; g.beginPath(); g.arc(cx, cy, 17, 0, 7); g.fill(); g.fillStyle = gp && gp.fix ? col.acc : col.dim; g.beginPath(); g.moveTo(cx, cy - 13); g.lineTo(cx + 9, cy + 10); g.lineTo(cx, cy + 5); g.lineTo(cx - 9, cy + 10); g.closePath(); g.fill();
+  // Maßstab + Nord
+  const bar = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000].filter((m) => m * sc <= w * .3).pop() || 20, bx = 10, by = h - 12;
+  g.strokeStyle = col.card; g.lineWidth = 6; g.beginPath(); g.moveTo(bx, by); g.lineTo(bx + bar * sc, by); g.stroke(); g.strokeStyle = col.fg; g.lineWidth = 3; g.beginPath(); g.moveTo(bx, by); g.lineTo(bx + bar * sc, by); g.stroke();
+  g.font = "800 12px sans-serif"; g.textAlign = "left"; g.lineWidth = 3; g.strokeStyle = col.card; g.strokeText(fmtDist(bar), bx, by - 8); g.fillStyle = col.fg; g.fillText(fmtDist(bar), bx, by - 8);
+  g.save(); g.translate(w - 22, h - 24); g.fillStyle = col.card; g.beginPath(); g.arc(0, 0, 15, 0, 7); g.fill(); g.rotate(rot); g.fillStyle = col.warn; g.beginPath(); g.moveTo(0, -11); g.lineTo(5, 0); g.lineTo(-5, 0); g.fill(); g.fillStyle = col.dim; g.beginPath(); g.moveTo(0, 11); g.lineTo(5, 0); g.lineTo(-5, 0); g.fill(); g.restore();
 }
 const set = (id, txt, c) => { const e = $(id); if (!e) return; if (e.textContent !== txt) e.textContent = txt; if (c !== undefined) { if (c) e.dataset.c = c; else delete e.dataset.c; } };
 function paintEnduro() {
@@ -248,36 +313,39 @@ function paintEnduro() {
   set("xeClock", hhmm(new Date()));
   set("xeSpd", fix && g.spd != null ? String(Math.round(g.spd)) : "--");
   const hd = heading();
-  set("xeHead", hd != null ? String(Math.round(hd) % 360).padStart(3, "0") + "°" : "--"); set("xeHeadL", hd != null ? "Kurs · " + WINDL[Math.round(hd / 45) % 8] : "Kurs");
+  set("xeHead", hd != null ? String(Math.round(hd) % 360).padStart(3, "0") + "°" : "--"); set("xeHeadL", hd != null ? "Kurs · " + WIND[Math.round(hd / 45) % 8] : "Kurs");
   set("xeAlt", fix && g.alt != null ? de(Math.round(g.alt)) + " m" : "--");
-  // Neigung
-  const sb = $("xeSens"); if (sb) sb.hidden = X.sens || !!X.demo || !needsAsk() || listening;
-  const p = X.pitch, r = X.roll;
-  set("xePitch", p == null ? "--" : (p > .5 ? "+" : p < -.5 ? "−" : "") + Math.abs(Math.round(p)) + "°", p == null ? "" : tiltCol(p, 20, 30));
-  set("xePitchP", p == null ? (X.sens ? "" : "kein Sensor") : Math.abs(p) < 60 ? de(Math.abs(Math.tan(p * RAD) * 100)) + " %" + (p > .5 ? " bergauf" : p < -.5 ? " bergab" : "") : "");
-  set("xeRoll", r == null ? "--" : Math.abs(Math.round(r)) + "°", r == null ? "" : tiltCol(r, 25, 35));
-  set("xeRollS", r == null ? "" : Math.abs(r) < 1.5 ? "gerade" : r > 0 ? "rechts" : "links");
-  drawTilt("xePitchC", p, "p"); drawTilt("xeRollC", r, "r");
-  // Zurück zu …
-  const tg = target(), me = fix ? g : null;
-  set("xeTgt", tg ? tg.name : "Start");
-  if (tg && me) {
-    const d = distM(me.lat, me.lon, tg.lat, tg.lon), b = bearing(me.lat, me.lon, tg.lat, tg.lon);
-    set("xeTgtD", fmtDist(d)); set("xeTgtH", `Luftlinie ${WIND[Math.round(b / 45) % 8]} · blaue Spur = dein Hinweg`);
-    const ar = $("xeArrow"); if (ar) { ar.style.transform = `rotate(${Math.round(b - (hd || 0))}deg)`; ar.style.opacity = d < 15 ? .25 : 1; }
-  } else { set("xeTgtD", "--"); set("xeTgtH", T.on ? "Warte auf GPS …" : "Tour starten, dann führt der Pfeil zurück"); }
-  drawMap(tg, hd);
+  set("xeName", RT ? `${RT.name}${RT.rev ? " ⇄" : ""} · ${de(RT.L / 1000, 1)} km` : "Kein Track – tippen zum Laden");
+  const st = $("xeStyle"); if (st) st.classList.toggle("on", CFG.map !== "aus");
+  // Führung
+  const ar = $("xeArrow"), off = $("xeOff"), me = fix ? g : null; let dir = null, offTxt = "";
+  if (gpxMode()) {
+    set("xeNavL", "Rest bis Ziel");
+    if (me && NAV) {
+      const away = NAV.off > 35, done = NAV.left < 30 && !away;
+      set("xeNavD", fmtDist(NAV.left));
+      set("xeNavS", done ? "Ziel erreicht" : away ? `${fmtDist(NAV.off)} daneben` : "Auf dem Track", done ? "ok" : away ? "warn" : "ok");
+      set("xeNavH", away ? "Pfeil zeigt zum Track zurück" : NAV.next ? `${NAV.next.name.slice(0, 26)} in ${fmtDist(NAV.next.d - NAV.d)}` : `${Math.round(NAV.d / RT.L * 100)} % gefahren`);
+      dir = away ? NAV.back : NAV.ahead; if (away) offTxt = `↩ ${fmtDist(NAV.off)} zum Track`;
+    } else { set("xeNavD", fmtDist(RT.L)); set("xeNavS", "Warte auf GPS …", ""); set("xeNavH", "Track ist geladen"); }
+  } else {
+    const tg = target(); set("xeNavL", tg ? "Zurück zu " + tg.name : "Zurück zum Start");
+    if (tg && me) { const d = distM(me.lat, me.lon, tg.lat, tg.lon); dir = bearing(me.lat, me.lon, tg.lat, tg.lon); set("xeNavD", fmtDist(d)); set("xeNavS", "Luftlinie " + WINDL[Math.round(dir / 45) % 8], ""); set("xeNavH", "gepunktete Spur = dein Hinweg"); }
+    else { set("xeNavD", "--"); set("xeNavS", T.on ? "Warte auf GPS …" : "Kein Track", ""); set("xeNavH", T.pts.length ? "" : "GPX laden oder Aufnahme starten"); }
+  }
+  if (ar) { ar.style.transform = `rotate(${dir == null ? 0 : Math.round(dir - (hd || 0))}deg)`; ar.style.opacity = dir == null ? .2 : 1; ar.dataset.c = offTxt ? "warn" : ""; }
+  if (off) { off.hidden = !offTxt; if (offTxt && off.textContent !== offTxt) off.textContent = offTxt; }
+  drawMap(hd);
   // Werte
+  const p = X.pitch, r = X.roll;
   set("xeTime", T.pts.length || T.on ? hms(T.move) : "--");
   set("xeDist", T.pts.length ? fmtDist(T.dist) : "--");
   set("xeUp", T.pts.length ? de(Math.round(T.up)) + " m" : "--");
-  set("xeMaxP", T.maxUp || T.maxDn ? `+${Math.round(T.maxUp)}° / −${Math.round(T.maxDn)}°` : "--");
+  set("xePitch", p == null ? (needsAsk() && !listening ? "antippen" : "--") : (p > .5 ? "+" : p < -.5 ? "−" : "") + Math.abs(Math.round(p)) + "°", p == null ? "" : tiltCol(p, 20, 30));
+  set("xeRoll", r == null ? "--" : Math.abs(Math.round(r)) + "°" + (Math.abs(r) < 1.5 ? "" : r > 0 ? " R" : " L"), r == null ? "" : tiltCol(r, 25, 35));
   const dl = daylight();
   set("xeSun", dl ? (dl.left > 0 ? `${Math.floor(dl.left / 3600)}:${String(Math.floor(dl.left / 60) % 60).padStart(2, "0")} h` : "dunkel") : "--", dl ? (dl.left < 0 || dl.tight ? "warn" : dl.left < 5400 ? "amber" : "") : "");
-  const run = !!SW.t0; set("xeSwL", run ? "Sektion läuft" : SW.laps.length ? "Letzte Sektion" : "Sektion");
-  set("xeSw", run ? lapTxt(Date.now() - SW.t0) : SW.laps.length ? lapTxt(SW.laps[SW.laps.length - 1]) : "--", run ? "ok" : "");
-  const tb = $("xeTour"); if (tb) { const h = T.on ? "<i>■</i>Stopp" : T.pts.length ? "<i>▶</i>Weiter" : "<i>▶</i>Tour"; if (tb.dataset.h !== h) { tb.dataset.h = h; tb.innerHTML = h; tb.className = T.on ? "recon" : "rec"; } }
-  const lb = $("xeLap"); if (lb) lb.className = run ? "run" : "";
+  const tb = $("xeTour"); if (tb) { const h = T.on ? "<i>■</i>Stopp" : T.pts.length ? "<i>●</i>Weiter" : "<i>●</i>Aufnahme"; if (tb.dataset.h !== h) { tb.dataset.h = h; tb.innerHTML = h; tb.className = T.on ? "recon" : ""; } }
 }
 
 // ---------------------------------------------------------------- Werkzeuge
@@ -313,9 +381,10 @@ function toolsHtml() {
       <div class="row"><button class="xbtn grow" data-a="gpx" ${T.pts.length < 2 ? "disabled style='opacity:.4'" : ""}>Als GPX teilen</button><button class="xbtn" data-a="tourNew" ${T.pts.length ? "" : "disabled style='opacity:.4'"}>Verwerfen</button></div>
     </div>
     <div class="xcard"><h3>Design &amp; Verhalten</h3>
-      <div><div class="xlbl" style="margin-bottom:6px">Design der App</div><div class="xseg"><button class="${CFG.design !== "klassik" ? "on" : ""}" data-a="design" data-v="rally">Rally (neu)</button><button class="${CFG.design === "klassik" ? "on" : ""}" data-a="design" data-v="klassik">Klassisch (bisher)</button></div></div>
+      <div><div class="xlbl" style="margin-bottom:6px">Design der App</div><div class="xseg"><button class="${CFG.design !== "rally" ? "on" : ""}" data-a="design" data-v="klassik">Wie die APK</button><button class="${CFG.design === "rally" ? "on" : ""}" data-a="design" data-v="rally">Rally (dunkle Leiste)</button></div></div>
       <div><div class="xlbl" style="margin-bottom:6px">iPhone hochkant</div><div class="xseg"><button class="${CFG.portrait ? "on" : ""}" data-a="portrait" data-v="1">Hardenduro-Modus</button><button class="${CFG.portrait ? "" : "on"}" data-a="portrait" data-v="0">Hinweis „quer halten“</button></div></div>
       <div><div class="xlbl" style="margin-bottom:6px">Ausprobieren ohne Fahren</div><div class="xseg"><button class="${X.demo ? "on" : ""}" data-a="demo" data-v="1">Demo-Fahrt an</button><button class="${X.demo ? "" : "on"}" data-a="demo" data-v="0">aus</button></div></div>
+      <div><div class="xlbl" style="margin-bottom:6px">Neigungsmesser</div><div class="row"><button class="xbtn grow" data-a="zero">Jetzige Lage als „eben“ setzen</button></div></div>
       <p>Tag-/Nachtfarben, Rotlicht und alles Weitere stellst du wie gewohnt im Setup ein.</p>
     </div>
   </div></div>`;
@@ -340,12 +409,12 @@ function closeSheet() { const s = root && root.querySelector(".xsheet"); if (s) 
 // ---------------------------------------------------------------- Aktionen
 function tourStart() {
   if (!T.pts.length) { T = newTour(); T.t0 = Date.now(); }
-  T.on = true; X.lastT = 0; X.lastAlt = null; saveTour(); xtoast(T.pts.length ? "Aufzeichnung läuft weiter" : "Tour gestartet – Startpunkt wird gemerkt");
+  T.on = true; X.lastT = 0; X.lastAlt = null; saveTour(); xtoast(T.pts.length ? "Aufnahme läuft weiter" : "Aufnahme gestartet – Startpunkt wird gemerkt");
 }
 function tourMenu() {
   if (!T.on && !T.pts.length) { tourStart(); return; }
   if (!T.on) { sheet("Pausierte Tour", `<p>${fmtDist(T.dist)} · ${hms(T.move)} Fahrzeit – Startpunkt und Spur sind noch gespeichert.</p>`, [
-    { icon: "▶", label: "Weiter aufzeichnen", acc: true, fn: tourStart },
+    { icon: "●", label: "Weiter aufzeichnen", acc: true, fn: tourStart },
     { icon: "⇪", label: "Als GPX teilen", fn: shareGpx },
     { icon: "✚", label: "Neue Tour beginnen", sub: "verwirft die alte Spur und ihre Punkte", fn: confirmNew },
   ]); return; }
@@ -362,13 +431,33 @@ function markMenu() {
   sheet("Punkt merken", "", Object.keys(MARKS).map((k) => ({ icon: MARKS[k][0], label: MARKS[k][1], fn: () => {
     const n = T.marks.filter((m) => m.k === k).length + 1; T.marks.push({ k, n, lat: +g.lat.toFixed(6), lon: +g.lon.toFixed(6), alt: g.alt != null ? Math.round(g.alt) : null, t: Date.now() }); saveTour(); xtoast(`${MARKS[k][1]} ${n} gemerkt`); } })));
 }
+async function gpxMenu() {
+  const A = window.Android || {}, items = [];
+  if (RT) items.push({ icon: "⇄", label: "Track umkehren", sub: RT.rev ? "wird gerade rückwärts gefahren" : "vom Ziel zum Start fahren", fn: reverseRt }, { icon: "✕", label: "Track entfernen", sub: RT.name, fn: () => { A.clearRoute && A.clearRoute(); setRt(null); LS.set("t7x_rev", ""); } });
+  items.push({ icon: "＋", label: "GPX-Datei importieren", sub: "aus Dateien, AirDrop, Downloads …", acc: !RT, fn: () => { A.pickGpx ? A.pickGpx() : xtoast("Import hier nicht verfügbar"); } });
+  if (X.demo) items.push({ icon: "◎", label: "Beispiel-Runde laden", sub: "zum Ausprobieren mit der Demo-Fahrt", fn: sampleRoute });
+  let lib = [];
+  try { lib = await new Promise((res, rej) => { const r = indexedDB.open("t7nav"); r.onerror = () => rej(r.error); r.onsuccess = () => { const d = r.result; if (!d.objectStoreNames.contains("lib")) { d.close(); return res([]); } const st = d.transaction("lib", "readonly").objectStore("lib"), k = st.getAllKeys(), v = st.getAll(); v.onsuccess = () => { res(k.result.map((id, i) => ({ id, name: (v.result[i] || {}).name || String(id), date: (v.result[i] || {}).date || 0, src: (v.result[i] || {}).src }))); d.close(); }; v.onerror = () => rej(v.error); }; }); } catch (e) { console.warn("t7x lib", e); }
+  lib.sort((a, b) => b.date - a.date);
+  for (const l of lib.slice(0, 20)) items.push({ icon: l.src === "aufnahme" ? "●" : "⌁", label: l.name, sub: (l.src === "aufnahme" ? "Aufnahme" : "Importiert") + (l.date ? " · " + new Date(l.date).toLocaleDateString("de-DE") : ""), fn: () => { A.libLoad && A.libLoad(l.id); } });
+  sheet("GPX-Track", `<p>${RT ? `Geladen: <b>${esc(RT.name)}</b> · ${de(RT.L / 1000, 1)} km · ${RT.wpts.length} Wegpunkte` : "Noch kein Track geladen."}${lib.length ? " Darunter deine Bibliothek, neueste zuerst." : ""}</p>`, items);
+}
+function sampleRoute() {
+  const pts = [], c = [50.9172, 7.9415]; for (let i = 0; i <= 240; i++) { const a = i / 240 * 2 * Math.PI, r = 520 + 170 * Math.sin(a * 3) + 60 * Math.sin(a * 7); pts.push([+(c[0] + r * Math.cos(a) / 110540 - 520 / 110540).toFixed(6), +(c[1] + r * Math.sin(a) / 70200).toFixed(6)]); }
+  const w = (i, name) => ({ lat: pts[i][0], lon: pts[i][1], name });
+  const rt = { name: "Beispiel-Runde", pts, wpts: [w(60, "Steile Auffahrt"), w(130, "Bachquerung"), w(200, "Aussicht")] };
+  LS.set("t7web_route", rt); window.T7.setRoute(rt);   // wie ein Import: bleibt nach Neuladen geladen
+  if (X.demo) X.demo.d = 0;
+}
 function targetMenu() {
   const g = X.gps, dOf = (la, lo) => g && g.fix ? fmtDist(distM(g.lat, g.lon, la, lo)) : "";
   const items = [];
-  if (T.pts.length) items.push({ icon: "S", label: "Start", sub: dOf(T.pts[0][0], T.pts[0][1]), acc: T.tgt < 0, fn: () => { T.tgt = -1; saveTour(); } });
-  T.marks.forEach((m, i) => items.push({ icon: MARKS[m.k][0], label: `${MARKS[m.k][1]} ${m.n}`, sub: [dOf(m.lat, m.lon), hhmm(new Date(m.t))].filter(Boolean).join(" · "), acc: T.tgt === i, del: true, fn: () => { T.tgt = i; saveTour(); }, rm: () => { T.marks.splice(i, 1); if (T.tgt === i) T.tgt = -1; else if (T.tgt > i) T.tgt--; saveTour(); targetMenu(); } }));
-  if (!items.length) { xtoast("Erst „Tour“ starten oder einen Punkt merken"); return; }
-  sheet("Wohin zurück?", "<p>Der Pfeil zeigt die Luftlinie zum Ziel, die blaue Spur deinen gefahrenen Weg.</p>", items);
+  if (RT) items.push({ icon: "⌁", label: "Dem GPX-Track folgen", sub: RT.name, acc: gpxMode(), fn: () => { X.navMode = "gpx"; } });
+  const back = (fn) => () => { X.navMode = "back"; fn(); };
+  if (T.pts.length) items.push({ icon: "S", label: "Zurück zum Start der Aufnahme", sub: dOf(T.pts[0][0], T.pts[0][1]), acc: !gpxMode() && T.tgt < 0, fn: back(() => { T.tgt = -1; saveTour(); }) });
+  T.marks.forEach((m, i) => items.push({ icon: MARKS[m.k][0], label: `${MARKS[m.k][1]} ${m.n}`, sub: [dOf(m.lat, m.lon), hhmm(new Date(m.t))].filter(Boolean).join(" · "), acc: !gpxMode() && T.tgt === i, del: true, fn: back(() => { T.tgt = i; saveTour(); }), rm: () => { T.marks.splice(i, 1); if (T.tgt === i) T.tgt = -1; else if (T.tgt > i) T.tgt--; saveTour(); targetMenu(); } }));
+  if (!items.length) { gpxMenu(); return; }
+  sheet("Wohin führen?", "<p>GPX-Track: Pfeil folgt dem Track. Zurück: Pfeil zeigt die Luftlinie, die gepunktete Spur deinen gefahrenen Weg.</p>", items);
 }
 function lap() {
   if (SW.t0) { const ms = Date.now() - SW.t0; SW.t0 = 0; SW.laps.push(ms); if (SW.laps.length > 12) SW.laps.shift(); const best = Math.min(...SW.laps); xtoast(`Sektion ${lapTxt(ms)}${SW.laps.length > 1 && ms === best ? " – Bestzeit!" : ""}`); }
@@ -409,16 +498,21 @@ function demo(on) {
   if (X.demo) return;
   const s = { lat: 50.9172, lon: 7.9415, alt: 420, hd: 40, i: 0 };
   s.h = setInterval(() => {
-    s.i++; const spd = 14 + 10 * Math.sin(s.i / 9) + 6 * Math.sin(s.i / 3.1); s.hd = (s.hd + 9 * Math.sin(s.i / 7) + 3 + 360) % 360;
+    s.i++; const spd = 14 + 10 * Math.sin(s.i / 9) + 6 * Math.sin(s.i / 3.1);
     const d = Math.max(0, spd) / 3.6 * .5, slope = 14 * Math.sin(s.i / 16) + 6 * Math.sin(s.i / 5);
-    s.lat += Math.cos(s.hd * RAD) * d / 110540; s.lon += Math.sin(s.hd * RAD) * d / (111320 * Math.cos(s.lat * RAD)); s.alt += d * Math.tan(slope * RAD);
+    if (RT) {   // geladenen Track abfahren, zwischendurch kurz daneben (zeigt die Rückführung)
+      s.d = ((s.d || 0) + d) % RT.L; let j = 1; while (j < RT.pts.length - 1 && RT.cum[j] < s.d) j++;
+      const a = RT.pts[j - 1], b = RT.pts[j], t = (s.d - RT.cum[j - 1]) / ((RT.cum[j] - RT.cum[j - 1]) || 1), side = Math.max(0, Math.sin(s.i / 40) - .8) * 400;
+      s.hd = bearing(a[0], a[1], b[0], b[1]); s.lat = a[0] + (b[0] - a[0]) * t + Math.cos((s.hd + 90) * RAD) * side / 110540; s.lon = a[1] + (b[1] - a[1]) * t + Math.sin((s.hd + 90) * RAD) * side / 70200;
+    } else { s.hd = (s.hd + 9 * Math.sin(s.i / 7) + 3 + 360) % 360; s.lat += Math.cos(s.hd * RAD) * d / 110540; s.lon += Math.sin(s.hd * RAD) * d / (111320 * Math.cos(s.lat * RAD)); }
+    s.alt += d * Math.tan(slope * RAD);
     X.pitch = slope; X.roll = 9 * Math.sin(s.i / 4.3) + 4 * Math.sin(s.i / 1.7);
     if (T.on && spd > 2) { if (slope > T.maxUp) T.maxUp = slope; if (-slope > T.maxDn) T.maxDn = -slope; }
     onGps({ sim: true, fix: true, lat: s.lat, lon: s.lon, acc: 4, alt: s.alt, spd: Math.max(0, spd), brg: s.hd });
   }, 500);
   X.demo = s;
 }
-window.T7X = { open, close, demo, state: () => ({ X, T, SW, CFG }), sunTimes, gpxText };
+window.T7X = { open, close, demo, state: () => ({ X, T, SW, CFG, RT, NAV }), sunTimes, gpxText, sampleRoute };
 
 function onClick(e) {
   const el = e.target.closest("[data-a]"); if (!el) return;
@@ -428,7 +522,11 @@ function onClick(e) {
     case "close": close(); break;
     case "tools": open("tools"); break;
     case "enduro": open("enduro"); if (needsAsk() && !listening) askSensors(); break;
-    case "sens": askSensors(); break;
+    case "sens": if (needsAsk() && !listening) askSensors(); break;
+    case "gpx": gpxMenu(); break;
+    case "zin": CFG.zoom = clamp(CFG.zoom - 1, 0, ZOOMS.length - 1); saveCfg(); paint(); break;
+    case "zout": CFG.zoom = clamp(CFG.zoom + 1, 0, ZOOMS.length - 1); saveCfg(); paint(); break;
+    case "mapStyle": CFG.map = CFG.map === "aus" ? "topo" : "aus"; saveCfg(); xtoast(CFG.map === "aus" ? "Karte aus – nur Track" : "Topo-Karte an"); break;
     case "zero": if (X.demo || !X.sens) { xtoast("Kein Neigungssensor aktiv"); break; } X.zero = { p: X.rawP, r: X.rawR }; LS.set("t7x_zero", X.zero); xtoast("Genullt – jetzige Lage gilt als eben"); break;
     case "tour": tourMenu(); break;
     case "mark": markMenu(); break;
@@ -443,9 +541,9 @@ function onClick(e) {
     case "prReset": PRESS = JSON.parse(JSON.stringify(PRESS_DEF)); LS.set("t7x_press", PRESS); keepScroll(() => open("tools")); break;
     case "chk": checked[i] = !checked[i]; LS.set("t7x_check", checked); keepScroll(() => open("tools")); break;
     case "chkReset": checked = {}; LS.set("t7x_check", checked); keepScroll(() => open("tools")); break;
-    case "design": if ((CFG.design === "klassik" ? "klassik" : "rally") !== el.dataset.v) { CFG.design = el.dataset.v; saveCfg(); saveTour(); location.reload(); } break;
+    case "design": if ((CFG.design === "rally" ? "rally" : "klassik") !== el.dataset.v) { CFG.design = el.dataset.v; saveCfg(); saveTour(); location.reload(); } break;
     case "portrait": CFG.portrait = el.dataset.v === "1"; saveCfg(); syncOrientation(); if (X.view === "tools") keepScroll(() => open("tools")); break;
-    case "demo": demo(el.dataset.v === "1"); keepScroll(() => open("tools")); if (X.demo) xtoast("Demo-Fahrt läuft – jetzt „Hardenduro“ öffnen"); break;
+    case "demo": demo(el.dataset.v === "1"); keepScroll(() => open("tools")); if (X.demo) xtoast("Demo-Fahrt läuft – unter GPX die Beispiel-Runde laden"); break;
     case "sheetDel": { const it = X.sheet && X.sheet[i]; e.stopPropagation(); if (it && it.rm) it.rm(); break; }
     case "sheetIt": { const it = X.sheet && X.sheet[i]; closeSheet(); if (it && it.fn) it.fn(); break; }
     case "sheetBg": if (e.target === el) closeSheet(); break;

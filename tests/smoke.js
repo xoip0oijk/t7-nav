@@ -20,12 +20,12 @@ const check = (name, ok, info = "") => { results.push(`${ok ? "OK  " : "FAIL"} $
   // ---------- 1) Querformat: App wie bisher + neue Knöpfe
   let p = await mk(844, 390); await p.goto(url); await p.waitForTimeout(1200);
   check("quer: App startet ohne Skriptfehler", p.errs.length === 0, p.errs.join(" | "));
-  check("quer: Design Rally ist Standard", await p.evaluate(() => document.getElementById("app").classList.contains("x-rally")));
+  check("quer: Design wie die APK ist Standard", await p.evaluate(() => !document.getElementById("app").classList.contains("x-rally")));
   check("quer: Knöpfe Enduro/Tools in der Statuszeile", (await p.locator(".xpill").count()) === 2);
   check("quer: Statuszeile läuft nicht über", await p.evaluate(() => { const s = document.querySelector(".status"); return s.scrollWidth <= s.clientWidth + 1; }));
   await p.evaluate(() => window.T7webSim(50.9172, 7.9415, 23, 80)); await p.waitForTimeout(1500);
-  await p.screenshot({ path: path.join(OUT, "quer-home-rally.png") });
-  for (const pg of ["karte", "road", "car", "stats", "lib", "setup"]) { await p.click(`[data-page="${pg}"]`); await p.waitForTimeout(350); if (pg === "setup") await p.screenshot({ path: path.join(OUT, "quer-setup-rally.png") }); }
+  await p.screenshot({ path: path.join(OUT, "quer-home.png") });
+  for (const pg of ["karte", "road", "car", "stats", "lib", "setup"]) { await p.click(`[data-page="${pg}"]`); await p.waitForTimeout(350); if (pg === "setup") await p.screenshot({ path: path.join(OUT, "quer-setup.png") }); }
   check("quer: alle 7 Seiten lassen sich öffnen", await p.evaluate(() => document.getElementById("p-setup").classList.contains("on")) && p.errs.length === 0, p.errs.join(" | "));
   await p.click(".xpill.go"); await p.waitForTimeout(700);
   check("quer: Enduro öffnet und bekommt GPS aus der App", (await p.textContent("#xeGps")).includes("GPS ±"), await p.textContent("#xeGps"));
@@ -34,12 +34,12 @@ const check = (name, ok, info = "") => { results.push(`${ok ? "OK  " : "FAIL"} $
   await p.click('[data-a="close"]'); check("quer: Enduro schließt wieder", !(await p.evaluate(() => document.getElementById("xroot").classList.contains("on"))));
   await p.click(".xpill:not(.go)"); await p.waitForTimeout(300); await p.screenshot({ path: path.join(OUT, "quer-tools.png") });
   check("quer: Tageslicht wird berechnet", /\d\d:\d\d/.test(await p.textContent(".xt-body .xcard")));
-  // Design zurück auf klassisch und wieder auf Rally
-  await p.click('[data-a="design"][data-v="klassik"]'); await p.waitForLoadState("load"); await p.waitForTimeout(900);
-  check("Design: Umschalten auf Klassisch wirkt und bleibt nach Neuladen", await p.evaluate(() => !document.getElementById("app").classList.contains("x-rally")));
-  await p.screenshot({ path: path.join(OUT, "quer-home-klassisch.png") });
-  await p.click(".xpill:not(.go)"); await p.click('[data-a="design"][data-v="rally"]'); await p.waitForLoadState("load"); await p.waitForTimeout(600);
-  check("Design: zurück auf Rally", await p.evaluate(() => document.getElementById("app").classList.contains("x-rally")));
+  // Design auf Rally und wieder zurück
+  await p.click('[data-a="design"][data-v="rally"]'); await p.waitForLoadState("load"); await p.waitForTimeout(900);
+  check("Design: Umschalten auf Rally wirkt und bleibt nach Neuladen", await p.evaluate(() => document.getElementById("app").classList.contains("x-rally")));
+  await p.screenshot({ path: path.join(OUT, "quer-home-rally.png") });
+  await p.click(".xpill:not(.go)"); await p.click('[data-a="design"][data-v="klassik"]'); await p.waitForLoadState("load"); await p.waitForTimeout(600);
+  check("Design: zurück auf APK-Design", await p.evaluate(() => !document.getElementById("app").classList.contains("x-rally")));
   check("quer: keine Skriptfehler am Ende", p.errs.length === 0, p.errs.join(" | "));
   await p.context().close();
 
@@ -47,25 +47,40 @@ const check = (name, ok, info = "") => { results.push(`${ok ? "OK  " : "FAIL"} $
   p = await mk(390, 844); await p.goto(url + "?xdemo=1"); await p.waitForTimeout(1500);
   check("hochkant: Hardenduro öffnet automatisch", await p.evaluate(() => document.getElementById("xroot").classList.contains("on") && !!document.querySelector(".xe")));
   check("hochkant: Hinweis „quer halten“ ist ausgeblendet", await p.evaluate(() => getComputedStyle(document.getElementById("t7rotate")).display === "none"));
+  // GPX-Track laden (über die App-Schnittstelle, wie ein Import) und abfahren
+  await p.click('.xe-btns [data-a="gpx"]'); await p.waitForTimeout(400);
+  check("GPX-Menü: Import und Beispiel-Runde angeboten", /importieren/.test(await p.textContent(".xsheet")) && /Beispiel-Runde/.test(await p.textContent(".xsheet")));
+  await p.click('.xsheet .it:has-text("Beispiel-Runde")'); await p.waitForTimeout(500);
   await p.click('[data-a="tour"]'); await p.waitForTimeout(300);
   await p.click('[data-a="mark"]'); await p.click('.xsheet .it >> nth=0'); await p.waitForTimeout(6000);
-  await p.click('[data-a="lap"]'); await p.waitForTimeout(1300); await p.click('[data-a="lap"]');
-  const st = await p.evaluate(() => { const s = window.T7X.state(); return { on: s.T.on, pts: s.T.pts.length, dist: s.T.dist, marks: s.T.marks.length, laps: s.SW.laps.length }; });
-  check("hochkant: Tour zeichnet Spur auf", st.on && st.pts >= 3 && st.dist > 15, JSON.stringify(st));
-  check("hochkant: Punkt gemerkt, Sektion gestoppt", st.marks === 1 && st.laps === 1, JSON.stringify(st));
-  check("hochkant: Rückweg zeigt Entfernung zum Start", /\d/.test(await p.textContent("#xeTgtD")), await p.textContent("#xeTgtD"));
-  check("hochkant: Neigung wird angezeigt", /\d+°/.test(await p.textContent("#xePitch")));
+  const st = await p.evaluate(() => { const s = window.T7X.state(); return { on: s.T.on, pts: s.T.pts.length, dist: s.T.dist, marks: s.T.marks.length, rt: s.RT && s.RT.pts.length, L: s.RT && Math.round(s.RT.L), off: s.NAV && Math.round(s.NAV.off), left: s.NAV && Math.round(s.NAV.left), w: s.RT && s.RT.wpts.length }; });
+  check("GPX: Track geladen mit Wegpunkten", st.rt === 241 && st.L > 2500 && st.w === 3, JSON.stringify(st));
+  check("GPX: Position wird auf dem Track geführt", st.off != null && st.off < 20 && st.left < st.L && st.left > st.L - 400, JSON.stringify(st));
+  check("GPX: Anzeige „Auf dem Track“ + Rest + nächster Wegpunkt", (await p.textContent("#xeNavS")) === "Auf dem Track" && /km/.test(await p.textContent("#xeNavD")) && /Steile Auffahrt in/.test(await p.textContent("#xeNavH")), await p.textContent(".xe-nav"));
+  check("hochkant: Aufnahme zeichnet Spur auf", st.on && st.pts >= 3 && st.dist > 15 && st.marks === 1, JSON.stringify(st));
+  check("hochkant: Karte ist das größte Element", await p.evaluate(() => document.querySelector(".xe-map").getBoundingClientRect().height > innerHeight * .36));
   check("hochkant: nichts läuft seitlich über", (await noOverflow(p, ".xe .xnum, .xe-btns button, .xe-head")).length === 0, JSON.stringify(await noOverflow(p, ".xe .xnum, .xe-btns button, .xe-head")));
   check("hochkant: passt ohne Scrollen auf den Bildschirm", await p.evaluate(() => { const r = document.querySelector(".xe-btns").getBoundingClientRect(); return r.bottom <= innerHeight + 1 && r.height >= 60; }));
-  check("hochkant: Knöpfe groß genug für Handschuhe (≥ 60 px)", await p.evaluate(() => [...document.querySelectorAll(".xe-btns button")].every((b) => b.getBoundingClientRect().height >= 60 && b.getBoundingClientRect().width >= 60)));
+  check("hochkant: Knöpfe groß genug für Handschuhe (≥ 60 px)", await p.evaluate(() => [...document.querySelectorAll(".xe-btns button")].every((b) => b.getBoundingClientRect().height >= 60 && b.getBoundingClientRect().width >= 60) && [...document.querySelectorAll(".xe-zoom button")].every((b) => b.getBoundingClientRect().height >= 48)));
   await p.screenshot({ path: path.join(OUT, "hoch-enduro.png") });
+  // neben den Track setzen: Rückführung
+  await p.evaluate(() => { const s = window.T7X.state(); window.T7X.demo(false); const q = s.RT.pts[30]; window.T7.update({ gps: { fix: true, lat: q[0] + 0.0012, lon: q[1], acc: 5, alt: 400, spd: 12, brg: 90 } }); }); await p.waitForTimeout(500);
+  check("GPX: neben dem Track wird gewarnt und zurückgeführt", /daneben/.test(await p.textContent("#xeNavS")) && /zum Track/.test(await p.textContent("#xeOff")) && await p.evaluate(() => { const n = window.T7X.state().NAV; return n.off > 60 && n.off < 160; }), await p.textContent(".xe-nav"));
+  await p.screenshot({ path: path.join(OUT, "hoch-enduro-abseits.png") });
+  await p.click(".xe-nav"); await p.waitForTimeout(200); check("Zielauswahl: Track folgen, Start, Punkt", (await p.locator(".xsheet .it").count()) === 3); await p.click('.xsheet .it:has-text("Zurück zum Start")'); await p.waitForTimeout(400);
+  check("Rückweg zum Start zeigt Luftlinie", /Luftlinie/.test(await p.textContent("#xeNavS")) && /Zurück zu Start/.test(await p.textContent("#xeNavL")));
+  await p.click(".xe-nav"); await p.click('.xsheet .it:has-text("Dem GPX-Track folgen")');
+  await p.click('.xe-btns [data-a="gpx"]'); await p.waitForTimeout(300); await p.click('.xsheet .it:has-text("Track umkehren")'); await p.waitForTimeout(300);
+  check("GPX: Track umkehren", await p.evaluate(() => { const s = window.T7X.state(); return s.RT.rev && s.RT.pts[0][0] === s.RT.src[s.RT.src.length - 1][0]; }));
+  await p.click('[data-a="zout"]'); await p.click('[data-a="zin"]');
+  await p.evaluate(() => window.T7X.demo(true)); await p.waitForTimeout(1500);
+
   await p.click('[data-a="sos"]'); await p.waitForTimeout(200); check("hochkant: Standort-Blatt zeigt Koordinaten", /50\.\d{5}, 7\.\d{5}/.test(await p.textContent(".xsheet .coords")));
   await p.screenshot({ path: path.join(OUT, "hoch-standort.png") }); await p.mouse.click(195, 40);
-  await p.click(".xe-back"); await p.waitForTimeout(200); check("hochkant: Zielauswahl listet Start + Punkt", (await p.locator(".xsheet .it").count()) === 2); await p.mouse.click(195, 40);
   const gpx = await p.evaluate(() => window.T7X.gpxText());
   check("GPX: enthält Spur und Wegpunkt", gpx.includes("<trkpt") && gpx.includes("<wpt") && gpx.trim().endsWith("</gpx>"));
   await p.reload(); await p.waitForTimeout(1200);
-  check("hochkant: Tour übersteht ein Neuladen", await p.evaluate(() => { const s = window.T7X.state(); return s.T.on && s.T.pts.length >= 3 && s.T.marks.length === 1; }));
+  check("hochkant: Aufnahme und Track überstehen ein Neuladen", await p.evaluate(() => { const s = window.T7X.state(); return s.T.on && s.T.pts.length >= 3 && s.T.marks.length === 1 && s.RT && s.RT.rev && s.RT.pts.length === 241; }));
   await p.click('[data-a="tools"]'); await p.waitForTimeout(300); await p.screenshot({ path: path.join(OUT, "hoch-tools.png"), fullPage: false });
   await p.click('[data-a="chk"] >> nth=0'); await p.click('[data-a="pr"] >> nth=0'); await p.click('[data-a="press"] >> nth=2');
   check("Tools: Checkliste, Reifendruck, Hinweis „aufpumpen“", await p.evaluate(() => document.querySelectorAll(".xchk.on").length === 1 && /aufpumpen/.test(document.querySelector(".xt-body").textContent) && JSON.parse(localStorage.t7x_press)[0].f === 2.2));
@@ -82,7 +97,7 @@ const check = (name, ok, info = "") => { results.push(`${ok ? "OK  " : "FAIL"} $
   // ---------- 3) kleines iPhone (SE) hochkant + Tagfarben
   p = await mk(375, 667); await p.goto(url + "?xdemo=1"); await p.waitForTimeout(2500);
   check("iPhone SE: passt ohne Überlauf", (await noOverflow(p, ".xe .xnum, .xe-btns button")).length === 0 && await p.evaluate(() => document.querySelector(".xe-btns").getBoundingClientRect().bottom <= innerHeight + 1), JSON.stringify(await noOverflow(p, ".xe .xnum, .xe-btns button")));
-  check("iPhone SE: Werte werden nicht abgeschnitten", await p.evaluate(() => ["xePitch", "xeRoll", "xeTgtD", "xeSpd"].every((id) => { const e = document.getElementById(id).getBoundingClientRect(), c = document.getElementById(id).closest(".xcard").getBoundingClientRect(); return e.bottom <= c.bottom + 1 && e.top >= c.top - 1; })));
+  check("iPhone SE: Werte werden nicht abgeschnitten", await p.evaluate(() => ["xePitch", "xeRoll", "xeNavD", "xeSpd", "xeHead"].every((id) => { const e = document.getElementById(id).getBoundingClientRect(), c = document.getElementById(id).closest(".xcard").getBoundingClientRect(); return e.bottom <= c.bottom + 1 && e.top >= c.top - 1; })));
   await p.screenshot({ path: path.join(OUT, "hoch-enduro-se.png") });
   await p.click('[data-a="tools"]'); await p.waitForTimeout(200);
   check("iPhone SE: Reifendruck-Namen nicht abgeschnitten", await p.evaluate(() => [...document.querySelectorAll(".xpr .nm")].every((e) => e.scrollWidth <= e.clientWidth + 1)));

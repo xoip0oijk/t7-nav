@@ -1,5 +1,5 @@
 // T7 Nav – Service Worker: App-Dateien offline verfügbar, Kartenkacheln zwischenspeichern (zuerst Speicher, dann Netz).
-const APP = "t7-app-20261129x1", TILES = "t7-tiles", MAX_TILES = 4000;
+const APP = "t7-app-20261129x2", TILES = "t7-tiles", MAX_TILES = 4000;
 const SHELL = ["./", "index.html", "app.js", "web-bridge.js", "t7x.js", "t7x.css", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(APP).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith("t7-app-") && k !== APP).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

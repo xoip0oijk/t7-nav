@@ -20,7 +20,7 @@ Prüfe jede Ansicht und Funktion gegen diese Fragen:
 5. **Notfall:** Führt „Standort“ in höchstens zwei Griffen zu etwas Brauchbarem? Stimmt jede Aussage zum Notruf?
 6. **Recht und Risiko:** Regt etwas zu riskantem oder verbotenem Verhalten an (Bedienung während der Fahrt, Blitzerwarner, Fahren abseits erlaubter Wege)?
 7. **Nutzen:** Welche Funktion würde ein Fahrer nach der dritten Tour nicht mehr anfassen? Was fehlt, das er wirklich bräuchte? Höchstens drei Wünsche, jeweils mit Begründung.
-8. **Altes Design / neues Design:** Ist „Rally“ wirklich besser lesbar als „Klassisch“ – bei Tag, Nacht und Rotlicht? Wo ist es nur anders?
+8. **GPX-Führung:** Stimmt die Führung auf Schleifen, Hin-und-zurück-Strecken und Kreuzungen des Tracks mit sich selbst? Was sieht der Fahrer ohne Kartenkacheln (kein Netz)?
 
 ## Vorgehen
 
