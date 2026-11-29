@@ -1331,7 +1331,9 @@ async function xcBuild() {
     if (offL.length) { let ls = []; const len = (l) => { let d = 0; for (let a = 1; a < l.length; a++) d += mD(l[a], l[a - 1]); return d; };
       for (const l of offL) { let run = []; for (const p of l) { const c = cell(p); if (okC(c[0], c[1])) run.push(p); else { if (run.length > 1) ls.push(run); run = []; } } if (run.length > 1) ls.push(run); }
       ls = ls.filter((l) => len(l) > 20).sort((p, q) => len(q) - len(p));
-      if (ls.length) { pieces = [ls.shift()];
+      if (ls.length) { let f0 = ls.shift();
+        if (ls.length && mD(f0[0], f0[f0.length - 1]) < 1) { let bj = 0, bd = Infinity; f0.forEach((p, j) => { for (const l of ls) for (const q of l) { const d = mD(p, q); if (d < bd) { bd = d; bj = j; } } }); f0 = f0.slice(bj, f0.length - 1).concat(f0.slice(0, bj + 1)); }   // Rundkurs dort beginnen, wo das nächste Teilstück anschließt
+        pieces = [f0];
         while (ls.length) { const h = pieces[0][0], e2 = pieces[pieces.length - 1], t = e2[e2.length - 1]; let bi = 0, bd = Infinity, md = 0, rot = 0;
           ls.forEach((l, i) => { if (mD(l[0], l[l.length - 1]) < 1) { l.forEach((p, j) => { const d = mD(p, t); if (d < bd) { bd = d; bi = i; md = 4; rot = j; } }); return; }   // geschlossene Runde: am nächsten Punkt einsteigen
             [mD(l[0], t), mD(l[l.length - 1], t), mD(l[l.length - 1], h), mD(l[0], h)].forEach((d, m) => { if (d < bd) { bd = d; bi = i; md = m; } }); });
