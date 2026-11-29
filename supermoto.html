@@ -99,6 +99,7 @@ body.full .hud > div, body.full .bar button, body.full .fab { background: rgba(1
 <script src="lib/leaflet/leaflet.js"></script>
 <script>window.T7G_STANDALONE = true;</script>
 <script src="t7g.js"></script>
+<script>T7G.patchLeaflet();</script>
 <script>
 (() => {
 "use strict";
@@ -220,12 +221,24 @@ window.T7G_onRoute = (rt) => { setRoute(rt, { keepView: !!RT }); $("hint").hidde
 // ---------------------------------------------------------------- GPS & Mitfahrer auf der Karte
 window.T7G_onGps = (g) => {
   me = { lat: g.lat, lon: g.lon, spd: g.spd, brg: g.brg, acc: g.acc, spdAvg: me && me.spdAvg ? (g.spd > 10 ? me.spdAvg + (g.spd - me.spdAvg) * .03 : me.spdAvg) : g.spd };
-  if (!meMk) meMk = L.marker([g.lat, g.lon], { icon: meIcon, zIndexOffset: 1000, interactive: false }).addTo(map); else G.glide(meMk, [g.lat, g.lon], 1000);
+  if (!meMk) meMk = L.marker([g.lat, g.lon], { icon: meIcon, zIndexOffset: 1000, interactive: false }).addTo(map); G.moveTo(meMk, g.lat, g.lon, g.spd, g.brg);
+  // Karte folgt weich: pro GPS-Meldung eine lineare 1-s-Fahrt dorthin, wo ich in 1 s sein werde (passt zur Bewegung des Pfeils)
+  if (!meMk._mv.onFrame) meMk._mv.onFrame = followFrame;
   const ar = document.getElementById("meArrow"); if (ar && g.brg != null) { let r = g.brg, prev = ar._r ?? r; while (r - prev > 180) r -= 360; while (prev - r > 180) r += 360; ar._r = r; ar.style.transform = `rotate(${r}deg)`; } if (ar) ar.style.opacity = g.brg != null ? 1 : .35;
-  if (follow) { if (map.getZoom() < 12) map.setView([g.lat, g.lon], 15); else map.panTo([g.lat, g.lon], { animate: true, duration: 1, easeLinearity: 1, noMoveStart: true }); }
+  if (follow && map.getZoom() < 12) map.setView([g.lat, g.lon], 15);
   LS.set("sm_pos", [+g.lat.toFixed(4), +g.lon.toFixed(4)]);
   hud();
 };
+// Karte folgt Bild für Bild ohne Runden auf ganze Pixel (sonst ruckelt alles um 1 px)
+let lastMoveEnd = 0;
+function followFrame(p) {
+  if (!follow || map._animatingZoom || map.getZoom() < 12) return;
+  const want = map.project(L.latLng(p[0], p[1])), have = map.project(map.getCenter()), off = want.subtract(have);
+  if (Math.abs(off.x) < .01 && Math.abs(off.y) < .01) return;
+  if (Math.hypot(off.x, off.y) > 400) { map.setView(p, map.getZoom(), { animate: false }); return; }
+  map._rawPanBy(off); map.fire("move");
+  const now = performance.now(); if (now - lastMoveEnd > 400) { lastMoveEnd = now; map.fire("moveend"); }
+}
 const mks = new Map(); let meetMk = null;
 function riders() {
   const st = G.state(), S = st.S, now = Date.now();
