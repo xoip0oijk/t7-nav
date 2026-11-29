@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>T7 Trail-Planer</title>
+<meta name="description" content="Baut Rundtouren mit möglichst viel Singletrail und steilen Hängen, abseits von Forstautobahnen und Siedlungen. Getrennte Modi für MTB und Hardenduro (nur legale Wege).">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root { --bg: #f4f5f2; --panel: #ffffff; --ink: #1d2320; --mute: #66706b; --line: #dfe3df; --acc: #e0601a; --acc2: #1f7a4d; --warn: #b3261e; --chip: #eef1ee; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #141716; --panel: #1c201e; --ink: #e8ece9; --mute: #9aa49f; --line: #2e3532; --chip: #262b29; } }
+:root[data-theme="dark"] { --bg: #141716; --panel: #1c201e; --ink: #e8ece9; --mute: #9aa49f; --line: #2e3532; --chip: #262b29; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 14px/1.4 -apple-system, "Segoe UI", Inter, Roboto, sans-serif; }
+#app { display: flex; height: 100%; }
+#map { flex: 1; min-width: 0; }
+#panel { width: 360px; max-width: 100%; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 14px 16px 24px; }
+@media (max-width: 760px) { #app { flex-direction: column; } #map { flex: none; height: 48vh; } #panel { width: 100%; border-left: 0; border-top: 1px solid var(--line); flex: 1; } }
+h1 { font-size: 18px; margin: 0 0 2px; }
+.sub { color: var(--mute); font-size: 12.5px; margin-bottom: 12px; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--chip); padding: 4px; border-radius: 10px; margin-bottom: 12px; }
+.seg button { border: 0; background: transparent; color: var(--ink); padding: 8px 6px; border-radius: 7px; font: inherit; font-weight: 600; cursor: pointer; }
+.seg button.on { background: var(--panel); box-shadow: 0 1px 3px rgba(0,0,0,.15); color: var(--acc); }
+label.row { display: block; margin: 10px 0 2px; font-weight: 600; font-size: 13px; }
+label.row span { float: right; font-weight: 500; color: var(--mute); }
+input[type=range] { width: 100%; accent-color: var(--acc); }
+.chk { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; margin: 8px 0; color: var(--mute); }
+.chk input { margin-top: 2px; accent-color: var(--acc); }
+.start { background: var(--chip); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; margin: 10px 0; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.start button { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 4px 8px; font: inherit; cursor: pointer; white-space: nowrap; }
+button.go { width: 100%; border: 0; background: var(--acc); color: #fff; font: inherit; font-weight: 700; font-size: 15px; padding: 12px; border-radius: 10px; cursor: pointer; margin-top: 6px; }
+button.go:disabled { opacity: .55; cursor: wait; }
+#status { font-size: 12.5px; color: var(--mute); margin: 8px 0; min-height: 18px; }
+#status.err { color: var(--warn); }
+.note { font-size: 12px; color: var(--mute); border-left: 3px solid var(--acc); padding: 6px 10px; margin: 10px 0; background: var(--chip); border-radius: 0 6px 6px 0; }
+.note.legal { border-color: var(--warn); }
+.card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0; cursor: pointer; }
+.card.on { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc) inset; }
+.card h3 { margin: 0 0 4px; font-size: 14px; display: flex; justify-content: space-between; }
+.card h3 small { color: var(--mute); font-weight: 500; }
+.bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin: 6px 0; background: var(--chip); }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 8px; font-size: 12px; color: var(--mute); }
+.stats b { color: var(--ink); font-size: 13px; display: block; }
+.acts { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.acts button { flex: 1; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 7px; padding: 7px; font: inherit; font-weight: 600; cursor: pointer; }
+canvas#prof { width: 100%; height: 90px; display: block; margin-top: 8px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11.5px; color: var(--mute); margin: 8px 0; }
+.legend i { display: inline-block; width: 14px; height: 4px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+details { margin-top: 12px; font-size: 12.5px; color: var(--mute); }
+details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
+.leaflet-container { background: var(--bg); }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="map"></div>
+  <aside id="panel">
+    <h1>Trail-Planer</h1>
+    <div class="sub">Rundtouren mit viel Singletrail und steilen Hängen, abseits von Forstautobahnen und Orten. Daten: OpenStreetMap + Höhenmodell.</div>
+
+    <div class="seg" id="mode">
+      <button data-m="mtb" class="on">MTB</button>
+      <button data-m="enduro">Hardenduro (Motorrad)</button>
+    </div>
+
+    <div class="note legal" id="legalNote"></div>
+
+    <label class="row">Tourlänge <span id="lenV"></span></label>
+    <input type="range" id="len" min="10" max="120" step="5" value="35">
+
+    <label class="row">Singletrail / Gelände <span id="wSV"></span></label>
+    <input type="range" id="wS" min="0" max="2" step="0.1" value="1.2">
+    <label class="row">Steile Hänge <span id="wHV"></span></label>
+    <input type="range" id="wH" min="0" max="2" step="0.1" value="1">
+    <label class="row">Abseits (Forstautobahn, Orte meiden) <span id="wAV"></span></label>
+    <input type="range" id="wA" min="0" max="2" step="0.1" value="1">
+
+    <label class="chk" id="fwRow"><input type="checkbox" id="footway"> <span>Auch Fuß- und Reitwege ohne Radfreigabe nutzen (in Deutschland meist nicht erlaubt, nur für Ortskundige)</span></label>
+
+    <div class="start"><span id="startTxt">Start: Oberholzklau</span><span><button id="myPos">Mein Standort</button> <button id="homeBtn">Oberholzklau</button></span></div>
+    <div class="sub" style="margin:-4px 0 6px">Karte antippen, um den Startpunkt zu setzen (bis 50 km um Oberholzklau).</div>
+
+    <button class="go" id="go">Routen bauen</button>
+    <div id="status"></div>
+    <label class="chk"><input type="checkbox" id="showNet"> <span>Bewertetes Wegenetz auf der Karte zeigen (grün = gut, rot = meiden)</span></label>
+
+    <div id="results"></div>
+    <canvas id="prof" hidden></canvas>
+    <div class="legend" id="legend"></div>
+
+    <details>
+      <summary>Wie das funktioniert</summary>
+      <p>Der Planer lädt alle Wege im nötigen Umkreis aus OpenStreetMap (Overpass) und die Höhen aus einem 30-m-Geländemodell (Terrain-Kacheln, AWS Open Data). Jeder Wegabschnitt bekommt eine Bewertung:</p>
+      <ul>
+        <li><b>Singletrail</b>: highway=path/footway/bridleway, schmal, unbefestigt. mtb:scale S1–S3 gibt einen Bonus.</li>
+        <li><b>Rauer Weg</b>: track grade4/5 oder Naturboden.</li>
+        <li><b>Forstautobahn</b>: track grade1/2 oder Schotter/Asphalt, wird gemieden.</li>
+        <li><b>Steilheit</b>: mittlere und maximale Steigung auf dem Weg plus Hangneigung des Geländes daneben.</li>
+        <li><b>Siedlung</b>: Wohn-, Gewerbe- und Hofflächen aus OSM plus 250 m Abstand.</li>
+      </ul>
+      <p>Dann werden 10–14 Rundkurse in verschiedene Himmelsrichtungen gebaut. Die Zwischenpunkte werden dorthin gezogen, wo es in der Nähe viele gute Abschnitte gibt. Die drei besten, möglichst unterschiedlichen Touren werden angezeigt.</p>
+      <p>Grenzen: Das Höhenmodell glättet kurze Steilstücke, und die Qualität hängt davon ab, wie gut OSM in der Gegend gepflegt ist. Vor Ort immer Beschilderung beachten.</p>
+    </details>
+  </aside>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+"use strict";
+// ============================================================ Grundeinstellungen
+const HOME = { lat: 50.9172, lon: 7.9367, name: "Oberholzklau" };   // Ortsmitte Oberholzklau (Freudenberg)
+const MAX_FROM_HOME = 50000;                                           // Startpunkt höchstens 50 km entfernt
+const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter", "https://overpass.private.coffee/api/interpreter"];
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const de = (v, d = 0) => v.toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+const CLS = {
+  single:  { label: "Singletrail",            color: "#1f9d50" },
+  trail:   { label: "Rauer Weg / breiter Pfad", color: "#8bc34a" },
+  track:   { label: "Wirtschaftsweg",          color: "#f2b01e" },
+  forst:   { label: "Forstautobahn / Schotter", color: "#e0601a" },
+  unpaved: { label: "Unbefestigte Straße",     color: "#a1887f" },
+  paved:   { label: "Asphaltweg",              color: "#90a4ae" },
+  minor:   { label: "Nebenstraße",             color: "#607d8b" },
+  road:    { label: "Landstraße",              color: "#b3261e" },
+  steps:   { label: "Treppe",                  color: "#7b3fe4" },
+};
+const CLS_IDS = Object.keys(CLS);
+
+const ST = { mode: "mtb", start: { lat: HOME.lat, lon: HOME.lon, name: HOME.name }, data: new Map(), dem: new Map(), G: null, routes: [], sel: 0, busy: false };
+
+// ============================================================ Karte
+const map = L.map("map", { zoomControl: true, preferCanvas: true }).setView([HOME.lat, HOME.lon], 11);
+L.tileLayer("https://tile.opentopomap.org/{z}/{x}/{y}.png", { maxZoom: 17, attribution: 'Karte: © <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA), Daten: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
+L.circle([HOME.lat, HOME.lon], { radius: MAX_FROM_HOME, color: "#e0601a", weight: 1.5, dashArray: "6 6", fill: false, interactive: false }).addTo(map);
+const startMk = L.marker([HOME.lat, HOME.lon], { draggable: true, title: "Start" }).addTo(map);
+const routeLayer = L.layerGroup().addTo(map), netLayer = L.layerGroup(), altLayer = L.layerGroup().addTo(map);
+const renderer = L.canvas({ padding: .3 });
+
+function setStart(lat, lon, name) {
+  if (distLL(lat, lon, HOME.lat, HOME.lon) > MAX_FROM_HOME) { status("Startpunkt liegt mehr als 50 km von Oberholzklau entfernt. Erstmal ist das Gebiet auf 50 km begrenzt.", true); startMk.setLatLng([ST.start.lat, ST.start.lon]); return; }
+  ST.start = { lat, lon, name: name || `${lat.toFixed(4)}, ${lon.toFixed(4)}` };
+  startMk.setLatLng([lat, lon]); $("startTxt").textContent = "Start: " + ST.start.name;
+}
+map.on("click", (e) => setStart(e.latlng.lat, e.latlng.lng));
+startMk.on("dragend", () => { const p = startMk.getLatLng(); setStart(p.lat, p.lng); });
+$("homeBtn").onclick = () => { setStart(HOME.lat, HOME.lon, HOME.name); map.setView([HOME.lat, HOME.lon], 12); };
+$("myPos").onclick = () => navigator.geolocation ? navigator.geolocation.getCurrentPosition((p) => { setStart(p.coords.latitude, p.coords.longitude, "Mein Standort"); map.setView([p.coords.latitude, p.coords.longitude], 12); }, () => status("Standort nicht verfügbar", true), { enableHighAccuracy: true, timeout: 10000 }) : status("Standort nicht verfügbar", true);
+
+// ============================================================ Bedienung
+const LEGAL = {
+  mtb: "<b>MTB:</b> Gesperrte Wege (access/bicycle=no, privat, Treppen) werden nie benutzt. Fußwege nur mit Radfreigabe. Hinweis: In NRW ist Radfahren im Wald laut Landesforstgesetz nur auf festen Wegen erlaubt, in Hessen auf geeigneten Wegen. Schmale Pfade können also auch ohne OSM-Sperre verboten sein.",
+  enduro: "<b>Hardenduro:</b> In Deutschland sind Wald- und Feldwege für Motorräder fast überall verboten (Landeswald- und Naturschutzgesetze). Der Planer nutzt deshalb nur öffentliche Straßen und Wege, die in OSM ausdrücklich für Motorräder oder Kfz freigegeben sind. Wirtschaftswege ohne Freigabe werden nicht befahren. Echtes Hardenduro-Gelände gibt es legal nur auf Strecken und Privatgelände mit Erlaubnis.",
+};
+function syncUI() {
+  document.querySelectorAll("#mode button").forEach((b) => b.classList.toggle("on", b.dataset.m === ST.mode));
+  $("legalNote").innerHTML = LEGAL[ST.mode];
+  $("fwRow").style.display = ST.mode === "mtb" ? "" : "none";
+  $("lenV").textContent = $("len").value + " km";
+  for (const k of ["wS", "wH", "wA"]) $(k + "V").textContent = (+$(k).value).toFixed(1);
+  $("legend").innerHTML = CLS_IDS.filter((c) => ST.mode === "mtb" || c !== "steps").map((c) => `<span><i style="background:${CLS[c].color}"></i>${CLS[c].label}</span>`).join("");
+}
+document.querySelectorAll("#mode button").forEach((b) => b.onclick = () => {
+  if (ST.busy || ST.mode === b.dataset.m) return;
+  ST.mode = b.dataset.m; $("len").value = ST.mode === "mtb" ? 35 : 70; ST.G = null; clearRoutes(); syncUI();
+});
+for (const k of ["len", "wS", "wH", "wA"]) $(k).oninput = syncUI;
+$("footway").onchange = () => { ST.G = null; };
+$("showNet").onchange = () => { if ($("showNet").checked) { drawNet(); netLayer.addTo(map); } else netLayer.remove(); };
+$("go").onclick = () => build().catch((e) => { console.error(e); status("Fehler: " + (e.message || e), true); }).finally(() => { ST.busy = false; $("go").disabled = false; });
+function status(t, err) { const s = $("status"); s.textContent = t; s.className = err ? "err" : ""; }
+syncUI();
+
+// ============================================================ Geometrie
+function distLL(a, b, c, d) { const R = 6371000, p = Math.PI / 180, x = Math.sin((c - a) * p / 2), y = Math.sin((d - b) * p / 2); return 2 * R * Math.asin(Math.sqrt(x * x + Math.cos(a * p) * Math.cos(c * p) * y * y)); }
+function proj(lat0, lon0) { const kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110574; return { x: (lon) => (lon - lon0) * kx, y: (lat) => (lat - lat0) * ky, lon: (x) => lon0 + x / kx, lat: (y) => lat0 + y / ky }; }
+
+// ============================================================ Daten: OpenStreetMap
+function overpassQuery(mode, lat, lon, r) {
+  const A = `(around:${Math.round(r)},${lat.toFixed(5)},${lon.toFixed(5)})`;
+  const ways = mode === "mtb"
+    ? `way["highway"~"^(path|track|footway|bridleway|cycleway|steps|unclassified|tertiary|secondary|primary|residential|living_street|service|road)$"]["footway"!~"^(sidewalk|crossing)$"]["service"!~"^(parking_aisle|driveway|drive-through)$"]["area"!="yes"]${A};`
+    : `way["highway"~"^(track|unclassified|tertiary|secondary|primary|residential|living_street|service|road)$"]["service"!~"^(parking_aisle|driveway|drive-through)$"]["area"!="yes"]${A};
+       way["highway"~"^(path|bridleway)$"]["motorcycle"~"^(yes|permissive|designated)$"]${A};
+       way["highway"~"^(path|bridleway)$"]["motor_vehicle"~"^(yes|permissive|designated)$"]${A};`;
+  return `[out:json][timeout:180][maxsize:1073741824];
+(${ways})->.w;
+.w out body qt;
+.w >; out skel qt;
+way["landuse"~"^(residential|industrial|commercial|retail|farmyard|garages|construction)$"]${A};
+out geom qt;`;
+}
+async function overpass(q, onTick) {
+  let last = "";
+  for (const ep of OVERPASS) {
+    try {
+      const r = await fetch(ep, { method: "POST", body: "data=" + encodeURIComponent(q), headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+      if (r.ok) { onTick && onTick("Wegedaten werden gelesen …"); return await r.json(); }
+      last = `${new URL(ep).host}: HTTP ${r.status}`;
+    } catch (e) { last = `${new URL(ep).host}: ${e.message}`; }
+    onTick && onTick("Server ausgelastet, versuche anderen Overpass-Server …");
+  }
+  throw new Error("OSM-Daten nicht ladbar (" + last + ")");
+}
+async function loadOsm(lat, lon, r) {
+  const key = `${ST.mode}|${lat.toFixed(3)}|${lon.toFixed(3)}|${Math.round(r / 1000)}`;
+  if (ST.data.has(key)) return ST.data.get(key);
+  // vorhandene größere Abfrage um denselben Punkt weiterverwenden
+  for (const [k, v] of ST.data) if (v.mode === ST.mode && v.r >= r && distLL(lat, lon, v.lat, v.lon) + r <= v.r) return v;
+  const t0 = Date.now(), tick = setInterval(() => status(`Lade Wege aus OpenStreetMap (Umkreis ${de(r / 1000)} km) … ${Math.round((Date.now() - t0) / 1000)} s`), 1000);
+  try { const j = await overpass(overpassQuery(ST.mode, lat, lon, r), status); const v = { mode: ST.mode, lat, lon, r, j }; ST.data.set(key, v); return v; }
+  finally { clearInterval(tick); }
+}
+
+// ============================================================ Daten: Höhenmodell (Terrarium-Kacheln, AWS Open Data, ~30 m)
+class DEM {
+  constructor(z) { this.z = z; this.tiles = new Map(); }
+  static tileXY(lat, lon, z) { const n = 2 ** z, x = (lon + 180) / 360 * n, s = Math.sin(lat * Math.PI / 180), y = (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n; return [x, y]; }
+  async load(bb, onProg) {
+    const [x0, y0] = DEM.tileXY(bb.n, bb.w, this.z), [x1, y1] = DEM.tileXY(bb.s, bb.e, this.z), jobs = [];
+    for (let x = Math.floor(x0); x <= Math.floor(x1); x++) for (let y = Math.floor(y0); y <= Math.floor(y1); y++) if (!this.tiles.has(x + "/" + y)) jobs.push([x, y]);
+    let done = 0; const cv = document.createElement("canvas"); cv.width = cv.height = 256; const g = cv.getContext("2d", { willReadFrequently: true });
+    const one = async ([x, y]) => {
+      const img = new Image(); img.crossOrigin = "anonymous"; img.src = `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${this.z}/${x}/${y}.png`;
+      try { await img.decode(); g.drawImage(img, 0, 0); const d = g.getImageData(0, 0, 256, 256).data, e = new Float32Array(65536); for (let i = 0; i < 65536; i++) e[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768; this.tiles.set(x + "/" + y, e); }
+      catch { this.tiles.set(x + "/" + y, null); }
+      onProg && onProg(++done, jobs.length);
+    };
+    for (let i = 0; i < jobs.length; i += 8) await Promise.all(jobs.slice(i, i + 8).map(one));
+  }
+  px(gx, gy) { const tx = Math.floor(gx / 256), ty = Math.floor(gy / 256), t = this.tiles.get(tx + "/" + ty); if (!t) return NaN; return t[(gy - ty * 256) * 256 + (gx - tx * 256)]; }
+  ele(lat, lon) {
+    const [tx, ty] = DEM.tileXY(lat, lon, this.z), gx = tx * 256 - .5, gy = ty * 256 - .5, ix = Math.floor(gx), iy = Math.floor(gy), fx = gx - ix, fy = gy - iy;
+    const a = this.px(ix, iy), b = this.px(ix + 1, iy), c = this.px(ix, iy + 1), d = this.px(ix + 1, iy + 1);
+    return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+  }
+  slope(lat, lon) {   // Hangneigung des Geländes in %
+    const [tx, ty] = DEM.tileXY(lat, lon, this.z), gx = Math.floor(tx * 256), gy = Math.floor(ty * 256);
+    const m = 40075016 * Math.cos(lat * Math.PI / 180) / (256 * 2 ** this.z);
+    const dx = (this.px(gx + 1, gy) - this.px(gx - 1, gy)) / (2 * m), dy = (this.px(gx, gy + 1) - this.px(gx, gy - 1)) / (2 * m);
+    const s = Math.hypot(dx, dy) * 100; return isFinite(s) ? s : 0;
+  }
+}
+
+// ============================================================ Wege einordnen und Rechtslage
+const YES = /^(yes|permissive|designated|official)$/;
+const PAVED = /^(asphalt|paved|concrete|concrete:plates|concrete:lanes|paving_stones|sett|chipseal|metal)$/;
+const FIRM = /^(compacted|fine_gravel|gravel)$/;
+const NATURAL = /^(ground|dirt|earth|grass|mud|sand|rock|pebblestone|unpaved|roots|wood)$/;
+const v1 = (s) => s == null ? null : String(s).split(";")[0].trim();
+function classify(t) {
+  const hw = t.highway, sf = t.surface || "", tt = t.tracktype || "", w = parseFloat(t.width);
+  if (hw === "steps") return "steps";
+  if (hw === "path" || hw === "footway" || hw === "bridleway" || hw === "cycleway") {
+    if (PAVED.test(sf) || (hw === "cycleway" && !sf)) return "paved";
+    if (w >= 2.5 || FIRM.test(sf)) return "trail";
+    return "single";
+  }
+  if (hw === "track") {
+    if (tt === "grade1" || PAVED.test(sf)) return "forst";
+    if (tt === "grade2") return "forst";
+    if (tt === "grade4" || tt === "grade5") return "trail";
+    if (tt === "grade3") return "track";
+    if (FIRM.test(sf)) return "forst";
+    if (NATURAL.test(sf)) return "trail";
+    return "track";   // Annahme: Wirtschaftsweg ohne Angaben
+  }
+  if (hw === "tertiary" || hw === "secondary" || hw === "primary") return "road";
+  if (sf && !PAVED.test(sf)) return "unpaved";
+  return "minor";
+}
+// MTB: true = erlaubt, "unklar" = nur mit Option, false = verboten
+function legalMtb(t, opt) {
+  const hw = t.highway, bic = v1(t.bicycle) || "", acc = v1(t.access) || "";
+  if (/^(no|use_sidepath|private)$/.test(bic)) return false;
+  if (/^(no|private|military)$/.test(acc) && !YES.test(bic)) return false;
+  if (hw === "steps") return YES.test(bic);
+  if (hw === "primary") return true;
+  const mtb = parseFloat(t["mtb:scale"]); if (mtb >= 5) return false;
+  if (/^(demanding_alpine_hiking|difficult_alpine_hiking)$/.test(t.sac_scale || "")) return false;
+  if ((hw === "footway" || hw === "bridleway") && !YES.test(bic)) return opt.footway;
+  return true;
+}
+// Motorrad: nur ausdrücklich freigegeben oder öffentliche Straße ohne Sperre
+function legalMoto(t) {
+  const hw = t.highway;
+  const val = v1(t.motorcycle) ?? v1(t.motor_vehicle) ?? v1(t.vehicle) ?? v1(t.access);
+  if (val != null) return YES.test(val);   // destination, agricultural, forestry, private, no … = gesperrt
+  return /^(unclassified|tertiary|secondary|primary|residential|living_street|road|service)$/.test(hw);
+}
+
+// Kostenfaktor je Meter (kleiner = besser)
+const BASE = {
+  mtb:    { single: 1, trail: 1.3, track: 2, forst: 3.5, unpaved: 2.5, paved: 4, minor: 5, road: 8, steps: 3 },
+  enduro: { single: 1, trail: 1, track: 1.1, forst: 1.7, unpaved: 1.1, paved: 2.4, minor: 2.4, road: 3.2, steps: 9 },
+};
+function edgeFactor(G, e, w) {
+  const mode = G.mode, cls = CLS_IDS[G.cls[e]], b = BASE[mode][cls], hw = G.hw[e];
+  let f = Math.pow(b, w.wS);
+  if (hw === "secondary") f *= mode === "mtb" ? 1.5 : 1.3;
+  if (hw === "primary") f *= mode === "mtb" ? 2.5 : 2;
+  if (cls === "forst") f *= 1 + .6 * w.wA;
+  const offroad = cls === "single" || cls === "trail" || cls === "track" || cls === "unpaved" || (mode === "enduro" && cls === "forst");
+  const sv = clamp((Math.max(G.steep[e], .55 * G.hang[e]) - 4) / 20, 0, 1);
+  if (offroad) f /= 1 + 1.4 * w.wH * sv; else f /= 1 + .3 * w.wH * sv;
+  if (mode === "enduro" && !offroad) f /= 1 + .6 * clamp(G.curv[e] / 400, 0, 1);   // kurvige kleine Straßen
+  if (mode === "mtb" && G.mtb[e] >= 1 && G.mtb[e] <= 3) f *= .88;
+  f *= 1 + w.wA * (3 * G.inS[e] + .8 * G.nearS[e]);
+  return f;
+}
+
+// ============================================================ Graph bauen
+function buildGraph(osm, dem, opt) {
+  const els = osm.j.elements, P = proj(osm.lat, osm.lon);
+  const nodeIdx = new Map(); let nN = 0;
+  for (const e of els) if (e.type === "node") nodeIdx.set(e.id, nN++);
+  const NLat = new Float64Array(nN), NLon = new Float64Array(nN);
+  for (const e of els) if (e.type === "node") { const i = nodeIdx.get(e.id); NLat[i] = e.lat; NLon[i] = e.lon; }
+  const ways = [], landuse = [];
+  for (const e of els) if (e.type === "way") { if (e.tags && e.tags.highway && e.nodes) ways.push(e); else if (e.tags && e.tags.landuse && e.geometry) landuse.push(e); }
+
+  // Siedlungsraster (50 m) mit Abstandstransformation
+  const cell = 50, half = osm.r + 500, gw = Math.ceil(2 * half / cell), grid = new Float32Array(gw * gw).fill(1e9);
+  for (const lu of landuse) {
+    const xs = lu.geometry.map((p) => (P.x(p.lon) + half) / cell), ys = lu.geometry.map((p) => (P.y(p.lat) + half) / cell);
+    let y0 = Math.max(0, Math.floor(Math.min(...ys))), y1 = Math.min(gw - 1, Math.ceil(Math.max(...ys)));
+    for (let y = y0; y <= y1; y++) {
+      const yc = y + .5, xsx = [];
+      for (let i = 0, j = xs.length - 1; i < xs.length; j = i++) if ((ys[i] > yc) !== (ys[j] > yc)) xsx.push(xs[i] + (yc - ys[i]) / (ys[j] - ys[i]) * (xs[j] - xs[i]));
+      xsx.sort((a, b) => a - b);
+      for (let k = 0; k + 1 < xsx.length; k += 2) for (let x = Math.max(0, Math.ceil(xsx[k] - .5)); x <= Math.min(gw - 1, Math.floor(xsx[k + 1] - .5)); x++) grid[y * gw + x] = 0;
+    }
+  }
+  const D1 = 1, D2 = Math.SQRT2;   // Chamfer-Abstand in Zellen
+  for (let y = 0; y < gw; y++) for (let x = 0; x < gw; x++) { const i = y * gw + x; let v = grid[i]; if (x > 0) v = Math.min(v, grid[i - 1] + D1); if (y > 0) { v = Math.min(v, grid[i - gw] + D1); if (x > 0) v = Math.min(v, grid[i - gw - 1] + D2); if (x < gw - 1) v = Math.min(v, grid[i - gw + 1] + D2); } grid[i] = v; }
+  for (let y = gw - 1; y >= 0; y--) for (let x = gw - 1; x >= 0; x--) { const i = y * gw + x; let v = grid[i]; if (x < gw - 1) v = Math.min(v, grid[i + 1] + D1); if (y < gw - 1) { v = Math.min(v, grid[i + gw] + D1); if (x < gw - 1) v = Math.min(v, grid[i + gw + 1] + D2); if (x > 0) v = Math.min(v, grid[i + gw - 1] + D2); } grid[i] = v; }
+  const settleDist = (lat, lon) => { const x = Math.floor((P.x(lon) + half) / cell), y = Math.floor((P.y(lat) + half) / cell); return x < 0 || y < 0 || x >= gw || y >= gw ? 1e9 : grid[y * gw + x] * cell; };
+
+  // Wege filtern (Rechtslage) und an Kreuzungen teilen
+  const legal = (t) => ST.mode === "mtb" ? legalMtb(t, opt) : legalMoto(t);
+  const use = new Int32Array(nN), keep = [];
+  for (const w of ways) { if (!legal(w.tags)) continue; keep.push(w); const ns = w.nodes; for (let k = 0; k < ns.length; k++) { const i = nodeIdx.get(ns[k]); if (i == null) continue; use[i] += (k === 0 || k === ns.length - 1) ? 2 : 1; } }
+  const jOf = new Int32Array(nN).fill(-1); let nJ = 0; const JLat = [], JLon = [];
+  const J = (i) => { if (jOf[i] < 0) { jOf[i] = nJ++; JLat.push(NLat[i]); JLon.push(NLon[i]); } return jOf[i]; };
+  const E = { a: [], b: [], len: [], cls: [], hw: [], steep: [], hang: [], inS: [], nearS: [], curv: [], mtb: [], up: [], pts: [], ele: [], name: [], way: [] };
+  const addEdge = (w, seg) => {
+    if (seg.length < 2) return;
+    const pts = new Float64Array(seg.length * 2); let len = 0, turn = 0;
+    for (let k = 0; k < seg.length; k++) { pts[2 * k] = NLat[seg[k]]; pts[2 * k + 1] = NLon[seg[k]]; if (k) len += distLL(pts[2 * k - 2], pts[2 * k - 1], pts[2 * k], pts[2 * k + 1]); }
+    if (len < 1) return;
+    for (let k = 1; k + 1 < seg.length; k++) { const a1 = Math.atan2(P.y(pts[2 * k]) - P.y(pts[2 * k - 2]), P.x(pts[2 * k + 1]) - P.x(pts[2 * k - 1])), a2 = Math.atan2(P.y(pts[2 * k + 2]) - P.y(pts[2 * k]), P.x(pts[2 * k + 3]) - P.x(pts[2 * k + 1])); let d = Math.abs(a2 - a1); if (d > Math.PI) d = 2 * Math.PI - d; turn += d; }
+    // Höhen alle ~30 m entlang des Weges
+    const step = 30, ns = Math.max(2, Math.round(len / step) + 1), ele = new Float32Array(ns); let hang = 0, inS = 0, nearS = 0;
+    let k = 0, acc = 0;
+    for (let s = 0; s < ns; s++) {
+      const target = len * s / (ns - 1);
+      while (k < seg.length - 2) { const dk = distLL(pts[2 * k], pts[2 * k + 1], pts[2 * k + 2], pts[2 * k + 3]); if (acc + dk >= target) break; acc += dk; k++; }
+      const dk = distLL(pts[2 * k], pts[2 * k + 1], pts[2 * k + 2], pts[2 * k + 3]) || 1, f = clamp((target - acc) / dk, 0, 1);
+      const la = pts[2 * k] + (pts[2 * k + 2] - pts[2 * k]) * f, lo = pts[2 * k + 1] + (pts[2 * k + 3] - pts[2 * k + 1]) * f;
+      ele[s] = dem.ele(la, lo); hang += dem.slope(la, lo);
+      const sd = settleDist(la, lo); if (sd < 25) inS++; else if (sd < 250) nearS++;
+    }
+    for (let s = 0; s < ns; s++) if (!isFinite(ele[s])) ele[s] = s ? ele[s - 1] : 0;
+    const ds = len / (ns - 1); let up = 0, absSum = 0, mx = 0;
+    for (let s = 1; s < ns; s++) { const d = ele[s] - ele[s - 1]; if (d > 0) up += d; absSum += Math.abs(d); }
+    const win = Math.max(1, Math.round(90 / ds)); for (let s = 0; s + win < ns; s++) mx = Math.max(mx, Math.abs(ele[s + win] - ele[s]) / (win * ds));
+    const avg = absSum / len * 100, steep = ns > win ? .5 * avg + .5 * mx * 100 : avg;
+    const t = w.tags;
+    E.a.push(J(seg[0])); E.b.push(J(seg[seg.length - 1])); E.len.push(len); E.cls.push(CLS_IDS.indexOf(classify(t))); E.hw.push(t.highway);
+    E.steep.push(steep); E.hang.push(hang / ns); E.inS.push(inS / ns); E.nearS.push(nearS / ns); E.curv.push(turn * 180 / Math.PI / (len / 1000)); E.mtb.push(parseFloat(t["mtb:scale"]) || 0);
+    E.up.push(up); E.pts.push(pts); E.ele.push(ele); E.name.push(t.name || t.ref || ""); E.way.push(w.id);
+  };
+  for (const w of keep) {
+    let seg = [];
+    for (let k = 0; k < w.nodes.length; k++) { const i = nodeIdx.get(w.nodes[k]); if (i == null) { addEdge(w, seg); seg = []; continue; } seg.push(i); if (seg.length > 1 && use[i] > 1) { addEdge(w, seg); seg = [i]; } }
+    addEdge(w, seg);
+  }
+  const m = E.a.length;
+  const G = { mode: ST.mode, P, nJ, m, JLat: Float64Array.from(JLat), JLon: Float64Array.from(JLon), a: Int32Array.from(E.a), b: Int32Array.from(E.b), len: Float64Array.from(E.len), cls: Uint8Array.from(E.cls), hw: E.hw, steep: Float32Array.from(E.steep), hang: Float32Array.from(E.hang), inS: Float32Array.from(E.inS), nearS: Float32Array.from(E.nearS), curv: Float32Array.from(E.curv), mtb: Float32Array.from(E.mtb), up: Float32Array.from(E.up), pts: E.pts, ele: E.ele, name: E.name, way: E.way };
+  G.JX = new Float64Array(nJ); G.JY = new Float64Array(nJ); for (let j = 0; j < nJ; j++) { G.JX[j] = P.x(G.JLon[j]); G.JY[j] = P.y(G.JLat[j]); }
+  // Nachbarschaftslisten (CSR)
+  const deg = new Int32Array(nJ + 1); for (let e = 0; e < m; e++) { deg[G.a[e] + 1]++; deg[G.b[e] + 1]++; }
+  for (let j = 0; j < nJ; j++) deg[j + 1] += deg[j];
+  const adj = new Int32Array(2 * m), fill = deg.slice(0, nJ); for (let e = 0; e < m; e++) { adj[fill[G.a[e]]++] = e; adj[fill[G.b[e]]++] = e; }
+  G.adjS = deg; G.adj = adj;
+  // Zusammenhangskomponenten
+  const comp = new Int32Array(nJ).fill(-1), csize = []; const stack = [];
+  for (let s = 0; s < nJ; s++) { if (comp[s] >= 0) continue; const c = csize.length; let n = 0; comp[s] = c; stack.push(s); while (stack.length) { const u = stack.pop(); n++; for (let q = deg[u]; q < deg[u + 1]; q++) { const e = adj[q], v = G.a[e] === u ? G.b[e] : G.a[e]; if (comp[v] < 0) { comp[v] = c; stack.push(v); } } } csize.push(n); }
+  G.comp = comp; G.csize = csize;
+  // Raster der Kreuzungen für die Suche (250 m)
+  G.cell = 250; G.jgrid = new Map(); for (let j = 0; j < nJ; j++) { const k = gkey(Math.floor(G.JX[j] / G.cell), Math.floor(G.JY[j] / G.cell)); let a = G.jgrid.get(k); if (!a) G.jgrid.set(k, a = []); a.push(j); }
+  return G;
+}
+const gkey = (x, y) => (x + 4096) * 8192 + (y + 4096);
+function nearJ(G, x, y, r, pred) { const c = G.cell, out = []; for (let gx = Math.floor((x - r) / c); gx <= Math.floor((x + r) / c); gx++) for (let gy = Math.floor((y - r) / c); gy <= Math.floor((y + r) / c); gy++) { const a = G.jgrid.get(gkey(gx, gy)); if (a) for (const j of a) { const d = Math.hypot(G.JX[j] - x, G.JY[j] - y); if (d <= r && (!pred || pred(j))) out.push([j, d]); } } return out; }
+
+function applyWeights(G, w) {
+  G.f = new Float64Array(G.m); G.c = new Float64Array(G.m); let minF = 1e9;
+  for (let e = 0; e < G.m; e++) { const f = edgeFactor(G, e, w); G.f[e] = f; G.c[e] = f * G.len[e]; if (f < minF) minF = f; }
+  G.minF = minF;
+  // "Gute Gegend": Länge guter Abschnitte je 250-m-Zelle, über 3×3 Zellen geglättet
+  const raw = new Map(), fRef = 2.2;
+  for (let e = 0; e < G.m; e++) { const g = G.len[e] * clamp((fRef - G.f[e]) / fRef, 0, 1); if (!g) continue; const mx = (G.JX[G.a[e]] + G.JX[G.b[e]]) / 2, my = (G.JY[G.a[e]] + G.JY[G.b[e]]) / 2, k = gkey(Math.floor(mx / G.cell), Math.floor(my / G.cell)); raw.set(k, (raw.get(k) || 0) + g); }
+  G.good = (x, y) => { const cx = Math.floor(x / G.cell), cy = Math.floor(y / G.cell); let s = 0; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) s += raw.get(gkey(cx + i, cy + j)) || 0; return s; };
+}
+
+// ============================================================ Kürzeste (= beste) Wege, A*
+function makeSearch(G) {
+  const n = G.nJ, dist = new Float64Array(n), prev = new Int32Array(n), stamp = new Int32Array(n), done = new Int32Array(n); let cur = 0;
+  let hk = new Float64Array(1024), hv = new Int32Array(1024), hs = 0;
+  const push = (k, v) => { if (hs === hk.length) { const a = new Float64Array(hs * 2), b = new Int32Array(hs * 2); a.set(hk); b.set(hv); hk = a; hv = b; } let i = hs++; while (i > 0) { const p = (i - 1) >> 1; if (hk[p] <= k) break; hk[i] = hk[p]; hv[i] = hv[p]; i = p; } hk[i] = k; hv[i] = v; };
+  const pop = () => { const v = hv[0], k = hk[--hs], x = hv[hs]; let i = 0; while (true) { let c = 2 * i + 1; if (c >= hs) break; if (c + 1 < hs && hk[c + 1] < hk[c]) c++; if (hk[c] >= k) break; hk[i] = hk[c]; hv[i] = hv[c]; i = c; } hk[i] = k; hv[i] = x; return v; };
+  return (s, t, mult) => {
+    cur++; hs = 0; const tx = G.JX[t], ty = G.JY[t], h = (u) => Math.hypot(G.JX[u] - tx, G.JY[u] - ty) * G.minF;
+    stamp[s] = cur; dist[s] = 0; prev[s] = -1; push(h(s), s);
+    while (hs) {
+      const u = pop(); if (done[u] === cur) continue; done[u] = cur; if (u === t) break;
+      for (let q = G.adjS[u]; q < G.adjS[u + 1]; q++) {
+        const e = G.adj[q], v = G.a[e] === u ? G.b[e] : G.a[e]; if (done[v] === cur) continue;
+        const nd = dist[u] + G.c[e] * (mult ? mult[e] : 1);
+        if (stamp[v] !== cur || nd < dist[v]) { stamp[v] = cur; dist[v] = nd; prev[v] = e; push(nd + h(v), v); }
+      }
+    }
+    if (done[t] !== cur) return null;
+    const path = []; let u = t; while (u !== s) { const e = prev[u], from = G.a[e] === u ? G.b[e] : G.a[e]; path.push([e, from === G.a[e]]); u = from; }
+    return path.reverse();   // [Kante, vorwärts?]
+  };
+}
+
+// ============================================================ Rundtouren erzeugen
+function pruneSpurs(path) {   // hin und sofort wieder zurück entfernen
+  const out = []; for (const p of path) { const l = out[out.length - 1]; if (l && l[0] === p[0] && l[1] !== p[1]) out.pop(); else out.push(p); } return out;
+}
+function makeLoop(G, search, s, L, theta, nW, r) {
+  const cx = G.JX[s] + r * Math.cos(theta), cy = G.JY[s] + r * Math.sin(theta), comp = G.comp[s], wps = [s];
+  for (let j = 1; j <= nW; j++) {
+    const a = theta + Math.PI + j * 2 * Math.PI / (nW + 1), px = cx + r * Math.cos(a), py = cy + r * Math.sin(a);
+    const rs = clamp(r * .4, 600, 3000); let best = -1, bs = -1;
+    for (const [jn, d] of nearJ(G, px, py, rs, (q) => G.comp[q] === comp)) { const sc = G.good(G.JX[jn], G.JY[jn]) * (1 - .6 * d / rs) + 1 / (1 + d); if (sc > bs) { bs = sc; best = jn; } }
+    if (best < 0) { const c = nearJ(G, px, py, rs * 2.5, (q) => G.comp[q] === comp).sort((x, y) => x[1] - y[1]); if (!c.length) continue; best = c[0][0]; }
+    wps.push(best);
+  }
+  wps.push(s);
+  const mult = new Float32Array(G.m).fill(1); let path = [];
+  for (let i = 0; i + 1 < wps.length; i++) { if (wps[i] === wps[i + 1]) continue; const p = search(wps[i], wps[i + 1], mult); if (!p) return null; for (const [e] of p) mult[e] *= 6; path = path.concat(p); }
+  path = pruneSpurs(path); if (!path.length) return null;
+  return evalRoute(G, path, L, wps);
+}
+function evalRoute(G, path, L, wps) {
+  const byCls = new Float64Array(CLS_IDS.length), seen = new Map(); let len = 0, cost = 0, up = 0, inS = 0, steepLen = 0, rep = 0;
+  for (const [e, fw] of path) {
+    const l = G.len[e]; len += l; cost += G.c[e]; byCls[G.cls[e]] += l; inS += G.inS[e] * l; if (G.steep[e] > 15) steepLen += l;
+    up += fw ? G.up[e] : G.up[e] + (G.ele[e][0] - G.ele[e][G.ele[e].length - 1]);
+    if (seen.has(e)) rep += l; seen.set(e, 1);
+  }
+  const q = cost / len, dev = Math.abs(len - L) / L;
+  return { path, len, cost, q, dev, rep: rep / len, up, inS: inS / len, steep: steepLen / len, byCls, wps, edges: new Set(path.map((p) => p[0])), score: q * (1 + 2.5 * dev) * (1 + 1.5 * rep / len) };
+}
+async function generate(G, s, L) {
+  const search = makeSearch(G), nDir = L > 60 ? 14 : 12, nW = L > 50 ? 4 : 3, cands = [];
+  for (let k = 0; k < nDir; k++) {
+    const theta = k * 2 * Math.PI / nDir + .2; let r = L / (2 * Math.PI) / 1.35, best = null;
+    for (let it = 0; it < 3; it++) {
+      const c = makeLoop(G, search, s, L, theta, nW, r); if (!c) break;
+      if (!best || c.score < best.score) best = c;
+      if (c.dev < .12) break;
+      r *= clamp(L / c.len, .55, 1.8);
+    }
+    if (best) cands.push(best);
+    status(`Baue Touren … ${k + 1}/${nDir}`); await sleep(0);
+  }
+  cands.sort((a, b) => a.score - b.score);
+  const out = [];
+  for (const c of cands) {
+    if (out.every((o) => { let inter = 0; for (const e of c.edges) if (o.edges.has(e)) inter += G.len[e]; return inter / Math.min(c.len, o.len) < .45; })) out.push(c);
+    if (out.length === 3) break;
+  }
+  return out;
+}
+
+// ============================================================ Ablauf
+async function build() {
+  if (ST.busy) return; ST.busy = true; $("go").disabled = true; clearRoutes();
+  const L = +$("len").value * 1000, w = { wS: +$("wS").value, wH: +$("wH").value, wA: +$("wA").value };
+  const r = clamp(L / (2 * Math.PI) * 1.75 + 2500, 5000, 25000);
+  const center = ST.start;
+  const osm = await loadOsm(center.lat, center.lon, r);
+  const nWays = osm.j.elements.filter((e) => e.type === "way").length;
+  // Höhenmodell
+  const z = osm.r > 14000 ? 12 : 13, P = proj(osm.lat, osm.lon), bb = { n: P.lat(osm.r + 600), s: P.lat(-osm.r - 600), w: P.lon(-osm.r - 600), e: P.lon(osm.r + 600) };
+  let dem = ST.dem.get(z); if (!dem) ST.dem.set(z, dem = new DEM(z));
+  await dem.load(bb, (d, n) => status(`Lade Höhenmodell … ${d}/${n} Kacheln`));
+  status(`Bewerte ${de(nWays)} Wege …`); await sleep(0);
+  const gkeyS = `${osm.lat}|${osm.lon}|${osm.r}|${ST.mode}|${$("footway").checked}`;
+  if (!ST.G || ST.G.key !== gkeyS) { ST.G = buildGraph(osm, dem, { footway: $("footway").checked }); ST.G.key = gkeyS; ST.G.dem = dem; }
+  const G = ST.G; applyWeights(G, w);
+  if ($("showNet").checked) drawNet();
+  // Start an das große Netz andocken
+  const big = G.csize.indexOf(Math.max(...G.csize)), sx = G.P.x(center.lon), sy = G.P.y(center.lat);
+  const near = nearJ(G, sx, sy, 3000, (j) => G.csize[G.comp[j]] > .2 * G.csize[big]).sort((a, b) => a[1] - b[1]);
+  if (!near.length) throw new Error("Kein erlaubter Weg in der Nähe des Startpunkts.");
+  const s = near[0][0];
+  const routes = await generate(G, s, L);
+  if (!routes.length) throw new Error("Keine Rundtour gefunden. Länge oder Startpunkt ändern.");
+  ST.routes = routes; ST.sel = 0; renderResults(); drawRoutes();
+  status(`${routes.length} Touren gebaut aus ${de(G.m)} Wegabschnitten.`);
+}
+
+// ============================================================ Anzeige
+function clearRoutes() { ST.routes = []; routeLayer.clearLayers(); altLayer.clearLayers(); $("results").innerHTML = ""; $("prof").hidden = true; }
+function routeLatLngs(G, path) {
+  const out = []; for (const [e, fw] of path) { const p = G.pts[e], n = p.length / 2; for (let k = 0; k < n; k++) { const i = fw ? k : n - 1 - k; if (out.length && k === 0) continue; out.push([p[2 * i], p[2 * i + 1]]); } } return out;
+}
+function drawRoutes() {
+  routeLayer.clearLayers(); altLayer.clearLayers(); const G = ST.G;
+  ST.routes.forEach((rt, i) => { if (i === ST.sel) return; L.polyline(routeLatLngs(G, rt.path), { color: "#455a64", weight: 3, opacity: .55, dashArray: "6 6", renderer }).on("click", () => selRoute(i)).addTo(altLayer); });
+  const rt = ST.routes[ST.sel]; if (!rt) return;
+  const all = routeLatLngs(G, rt.path);
+  L.polyline(all, { color: "#000", weight: 8, opacity: .35, renderer, interactive: false }).addTo(routeLayer);
+  for (const [e, fw] of rt.path) { const p = G.pts[e], ll = []; for (let k = 0; k < p.length / 2; k++) ll.push([p[2 * k], p[2 * k + 1]]); L.polyline(ll, { color: CLS[CLS_IDS[G.cls[e]]].color, weight: 5, opacity: .95, renderer }).bindTooltip(`${CLS[CLS_IDS[G.cls[e]]].label}${G.name[e] ? " · " + G.name[e] : ""} · Steigung Ø ${de(G.steep[e])} % · OSM-Weg ${G.way[e]}`, { sticky: true }).addTo(routeLayer); }
+  L.circleMarker(all[0], { radius: 7, color: "#fff", weight: 2, fillColor: "#e0601a", fillOpacity: 1, renderer }).bindTooltip("Start / Ziel").addTo(routeLayer);
+  map.fitBounds(L.latLngBounds(all), { padding: [30, 30] });
+  drawProfile(rt);
+}
+function renderResults() {
+  const G = ST.G;
+  $("results").innerHTML = ST.routes.map((rt, i) => {
+    const pct = (c) => rt.byCls[CLS_IDS.indexOf(c)] / rt.len * 100;
+    const bar = CLS_IDS.map((c) => pct(c) > .3 ? `<span title="${CLS[c].label} ${de(pct(c))} %" style="width:${pct(c)}%;background:${CLS[c].color}"></span>` : "").join("");
+    const off = ST.mode === "mtb" ? pct("single") : pct("single") + pct("trail") + pct("track") + pct("unpaved") + pct("forst");
+    const rd = pct("minor") + pct("road") + pct("paved");
+    return `<div class="card${i === ST.sel ? " on" : ""}" data-i="${i}">
+      <h3>Tour ${i + 1} <small>${de(rt.len / 1000, 1)} km · ${de(rt.up)} Hm</small></h3>
+      <div class="bar">${bar}</div>
+      <div class="stats">
+        <div><b>${de(off)} %</b>${ST.mode === "mtb" ? "Singletrail" : "unbefestigt"}</div>
+        <div><b>${de(rt.steep * 100)} %</b>steil (&gt;15 %)</div>
+        <div><b>${de(pct("forst"))} %</b>Forstautobahn</div>
+        <div><b>${de(rd)} %</b>Straße/Asphalt</div>
+        <div><b>${de(rt.inS * 100)} %</b>im Ort</div>
+        <div><b>${de(rt.rep * 100)} %</b>doppelt</div>
+      </div>
+      ${i === ST.sel ? `<div class="acts"><button data-a="gpx">GPX laden</button><button data-a="t7">In T7 Nav speichern</button></div>` : ""}
+    </div>`;
+  }).join("");
+  $("results").querySelectorAll(".card").forEach((el) => el.onclick = (ev) => {
+    const a = ev.target.dataset && ev.target.dataset.a; if (a === "gpx") return downloadGpx(); if (a === "t7") return saveToT7();
+    selRoute(+el.dataset.i);
+  });
+}
+function selRoute(i) { ST.sel = i; renderResults(); drawRoutes(); }
+function drawProfile(rt) {
+  const G = ST.G, cv = $("prof"); cv.hidden = false; const W = cv.clientWidth || 320, H = 90, dpr = window.devicePixelRatio || 1; cv.width = W * dpr; cv.height = H * dpr; const g = cv.getContext("2d"); g.scale(dpr, dpr);
+  const xs = [], ys = [], cs = []; let d = 0;
+  for (const [e, fw] of rt.path) { const el = G.ele[e], n = el.length, step = G.len[e] / (n - 1); for (let k = 0; k < n; k++) { const v = fw ? el[k] : el[n - 1 - k]; xs.push(d + k * step); ys.push(v); cs.push(G.cls[e]); } d += G.len[e]; }
+  const lo = Math.min(...ys), hi = Math.max(...ys), sx = (x) => x / d * W, sy = (y) => H - 14 - (y - lo) / Math.max(1, hi - lo) * (H - 22);
+  for (let i = 1; i < xs.length; i++) { g.fillStyle = CLS[CLS_IDS[cs[i]]].color; g.globalAlpha = .85; g.fillRect(sx(xs[i - 1]), sy(ys[i]), Math.max(1, sx(xs[i]) - sx(xs[i - 1])), H - 14 - sy(ys[i])); }
+  g.globalAlpha = 1; const css = getComputedStyle(document.documentElement); g.fillStyle = css.getPropertyValue("--mute"); g.font = "11px sans-serif";
+  g.fillText(`${de(hi)} m`, 2, 10); g.fillText(`${de(lo)} m`, 2, H - 2); g.textAlign = "right"; g.fillText(`${de(d / 1000, 1)} km`, W - 2, H - 2);
+}
+function drawNet() {
+  netLayer.clearLayers(); const G = ST.G; if (!G || !G.f) return;
+  const buckets = [[], [], [], [], []], cols = ["#1f9d50", "#8bc34a", "#f2b01e", "#e0601a", "#b3261e"];
+  for (let e = 0; e < G.m; e++) { const f = G.f[e], b = f < .8 ? 0 : f < 1.4 ? 1 : f < 2.5 ? 2 : f < 5 ? 3 : 4; const p = G.pts[e], ll = []; for (let k = 0; k < p.length / 2; k++) ll.push([p[2 * k], p[2 * k + 1]]); buckets[b].push(ll); }
+  buckets.forEach((b, i) => b.length && L.polyline(b, { color: cols[i], weight: i < 2 ? 2.5 : 1.5, opacity: .8, renderer, interactive: false }).addTo(netLayer));
+}
+
+// ============================================================ Export
+function gpxText() {
+  const G = ST.G, rt = ST.routes[ST.sel], dem = G.dem;
+  const name = `T7 ${ST.mode === "mtb" ? "MTB" : "Enduro"} ${ST.start.name} ${de(rt.len / 1000)} km`;
+  const pts = routeLatLngs(G, rt.path).map(([la, lo]) => { const e = dem.ele(la, lo); return `<trkpt lat="${la.toFixed(6)}" lon="${lo.toFixed(6)}">${isFinite(e) ? `<ele>${e.toFixed(1)}</ele>` : ""}</trkpt>`; });
+  const esc = (s) => s.replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" })[c]);
+  return { name, text: `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="T7 Trail-Planer" xmlns="http://www.topografix.com/GPX/1/1">\n<metadata><name>${esc(name)}</name><desc>Erzeugt aus OpenStreetMap-Daten (ODbL). Vor Ort Beschilderung beachten.</desc></metadata>\n<trk><name>${esc(name)}</name><trkseg>\n${pts.join("\n")}\n</trkseg></trk>\n</gpx>\n` };
+}
+function downloadGpx() {
+  const { name, text } = gpxText(), a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "application/gpx+xml" })); a.download = name.replace(/[\\/:*?"<>|]/g, "_") + ".gpx"; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+function saveToT7() {   // gleiche Datenbank wie die T7-Nav-Web-App (GPX-Bibliothek), nur auf derselben Adresse wirksam
+  const { name, text } = gpxText();
+  const r = indexedDB.open("t7nav", 1);
+  r.onupgradeneeded = () => { const d = r.result; for (const s of ["lib", "rides", "cells", "kv"]) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s); };
+  r.onerror = () => status("Speichern nicht möglich: " + r.error, true);
+  r.onsuccess = () => { const tx = r.result.transaction("lib", "readwrite"); tx.objectStore("lib").put({ name, src: "import", date: Date.now(), text }, "import/" + name.replace(/[\\/:*?"<>|]/g, "_")); tx.oncomplete = () => status(`„${name}“ liegt jetzt in der GPX-Bibliothek von T7 Nav.`); tx.onerror = () => status("Speichern fehlgeschlagen: " + tx.error, true); };
+}
+</script>
+</body>
+</html>
