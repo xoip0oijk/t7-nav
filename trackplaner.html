@@ -91,7 +91,7 @@
   body.fs.sheet .sheethead button { padding: 8px 12px; }
   body.fs.sheet aside > .card:nth-child(3) { display: none; }   /* Werkzeuge sind schon in der Leiste */
   body.fs.sheet .mbar, body.fs.sheet .hint { display: none; }
-  @media (min-width: 900px) { body.fs.sheet aside { left: auto; top: 0; width: 380px; max-height: none; border-radius: 0; } }
+
   body.fs .map { position: fixed; inset: 0; z-index: 50; border-radius: 0; height: 100vh; height: 100dvh; min-height: 0; }
   body.fs .mbar { display: flex; bottom: max(22px, calc(env(safe-area-inset-bottom) + 14px)); left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); }
   body.fs .fsstat { display: block; left: auto; transform: none; right: calc(max(10px, env(safe-area-inset-right)) + 58px); top: calc(max(10px, env(safe-area-inset-top)) + 50px); }
@@ -106,7 +106,16 @@
     .mbar { display: flex; }
     .hint { bottom: 96px; }
   }
-  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: rgba(10,13,17,.94); color: #fff; padding: 10px 18px; border-radius: 99px; font-weight: 600; opacity: 0; transition: opacity .25s; pointer-events: none; z-index: 10; }
+  @media (min-width: 900px) {   /* Mac/Tablet quer: Planen-Feld rechts, Karte und Werkzeugleiste bleiben links bedienbar */
+    html body.fs.sheet aside { left: auto; top: 0; width: 380px; max-height: none; border-radius: 0; }
+    html body.fs.sheet .mbar { display: flex; right: 396px; }
+    html body.fs.sheet .hint { display: block; }
+    html body.fs.sheet .zoom { right: 396px; }
+    html body.fs.sheet .fsstat { right: 454px; }
+    html body.fs.sheet .attr { right: 386px; }
+    html body.fs .mbar { left: 50%; right: auto; transform: translateX(-50%); max-width: calc(100% - 24px); }
+    html body.fs.sheet .mbar { left: 12px; transform: none; max-width: calc(100% - 410px); }
+  }  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: rgba(10,13,17,.94); color: #fff; padding: 10px 18px; border-radius: 99px; font-weight: 600; opacity: 0; transition: opacity .25s; pointer-events: none; z-index: 10; }
   @media (max-width: 820px) {
     .app { grid-template-columns: 1fr; grid-template-rows: auto minmax(55vh, 1fr) auto; height: auto; min-height: 100%; }
     .map { min-height: 55vh; }
@@ -1005,15 +1014,18 @@ $("mBar").innerHTML = `<button type="button" id="mPlan"><span>☰</span>Planen</
 $("mBar").querySelectorAll("button[data-t]").forEach((b) => b.onclick = () => { E.tool = b.dataset.t; E.sel = -1; ui(); });
 $("mUndo").onclick = () => $("undo").click(); $("mRedo").onclick = () => $("redo").click(); $("mSnap").onclick = () => $("snap").click(); $("mSave").onclick = () => $("save").click();
 function setSheet(on) { document.body.classList.toggle("sheet", on); if (on) $("side").scrollTop = 0; E.dirty = true; }
-$("mPlan").onclick = () => { if (!document.body.classList.contains("fs")) setFs(true); setSheet(true); };
+$("mPlan").onclick = () => { if (!document.body.classList.contains("fs")) setFs(true); setSheet(!document.body.classList.contains("sheet")); };
 $("sheetX").onclick = () => setSheet(false);
 function setFs(on) {
   if (!on) setSheet(false);
+  // Mac/PC: echtes Browser-Vollbild dazu (iPhone kann das nicht, dort reicht das Karten-Vollbild)
+  try { if (!TOUCH && document.fullscreenEnabled) { if (on && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); else if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {}); } } catch (e) {}
   document.body.classList.toggle("fs", on); $("fsBtn").classList.toggle("on", on);
   $("mFs").innerHTML = on ? "<span>✓</span>Fertig" : "<span>⛶</span>Vollbild"; $("fsBtn").textContent = on ? "✕" : "⛶"; $("fsBtn").title = on ? "Vollbild verlassen" : "Vollbild zum Planen";
   if (on) window.scrollTo(0, 0); E.dirty = true; setTimeout(() => { E.dirty = true; }, 350);
 }
 $("fsBtn").onclick = $("mFs").onclick = () => setFs(!document.body.classList.contains("fs"));
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && document.body.classList.contains("fs") && !TOUCH) setFs(false); });   // Esc im Browser-Vollbild
 $("layers").innerHTML = Object.entries(LAYERS).map(([k, l]) => `<button data-l="${k}">${l.t}</button>`).join("");
 $("layers").querySelectorAll("button").forEach((b) => b.onclick = () => { E.layer = b.dataset.l; E.z = Math.min(E.z, LAYERS[E.layer].max); ui(); });
 $("zi").onclick = () => zoomAt(1, cv.clientWidth / 2, cv.clientHeight / 2); $("zo").onclick = () => zoomAt(-1, cv.clientWidth / 2, cv.clientHeight / 2); $("fit").onclick = fit;
