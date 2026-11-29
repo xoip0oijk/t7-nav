@@ -1267,6 +1267,7 @@ async function xcBuild() {
       for (const r of v.water) fillPoly(r, (k) => { block[k] = 1; });
       for (const l of v.ways) { const id = l[0] + "" + l[l.length - 1]; if (seen.has(id)) continue; seen.add(id); if (l.k === "water") line(l, 0, (k) => { way[k] = Math.max(way[k], 1); }); else line(l, /^(track|path)$/.test(l.k) ? 1 : 2, (k) => { way[k] = 2; }); } }
     // Kosten je Zelle: steile Hänge und Wald gut, Wege meiden, Gebäude/Wasser/Klippen/außerhalb gesperrt
+    { const ins2 = inside.slice(); for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const k = j * W + i; if (ins2[k] && (i === 0 || j === 0 || i === W - 1 || j === H - 1 || !ins2[k - 1] || !ins2[k + 1] || !ins2[k - W] || !ins2[k + W])) inside[k] = 0; } }   // 1 Zelle Abstand zum Rand
     const cost = new Float32Array(N), interest = new Float32Array(N); let nOk = 0;
     for (let j = 1; j < H - 1; j++) for (let i = 1; i < W - 1; i++) { const k = j * W + i; if (!inside[k] || block[k]) { cost[k] = Infinity; continue; }
       const gx = (ele[k + 1] - ele[k - 1]) / (2 * C), gy = (ele[k + W] - ele[k - W]) / (2 * C), slope = Math.atan(Math.hypot(gx, gy)) * 180 / Math.PI;
@@ -1307,7 +1308,7 @@ async function xcBuild() {
       while (st3.length) { const [i0, i1] = st3.pop(); let md = 0, mi = -1; for (let i = i0 + 1; i < i1; i++) { const d = segDist(a[i], a[i0], a[i1]); if (d > md) { md = d; mi = i; } } if (md > tol) { keep[mi] = 1; st3.push([i0, mi], [mi, i1]); } }
       return a.filter((_, i) => keep[i]); };
     pts = dp(pts, C * .8);
-    let L = 0, wald = 0, steil = 0, onWay = 0; for (let q = 1; q < cells.length; q++) { const k = cells[q], d = C; L += d; if (forest[k] > .5) wald += d; if (interest[k] > .4) steil += d; if (way[k] === 2) onWay += d; }
+    let L = 0, wald = 0, steil = 0, onWay = 0; for (let q = 1; q < cells.length; q++) { const k = cells[q], a = cells[q - 1], d = (Math.abs(k - a) === 1 || Math.abs(k - a) === W) ? C : C * 1.414; L += d; if (forest[k] > .5) wald += d; if (interest[k] > .4) steil += d; if (way[k] === 2) onWay += d; }
     push(); E.pts = pts; E.wpts = []; E.name = `Querfeldein ${area.name} ${de(L / 1000, 1)} km`; E.saved = false; fit(); ui();
     st(`${de(L / 1000, 1)} km · ${Math.round(wald / L * 100)} % Wald · ${Math.round(steil / L * 100)} % steil · ${Math.round(onWay / L * 100)} % auf Wegen – bleibt komplett in der Fläche`);
   } catch (er) { st("Querfeldein: " + (er.message || er)); }
