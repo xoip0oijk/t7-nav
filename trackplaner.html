@@ -185,6 +185,16 @@
           <button type="button" class="b go" id="xcGo">⛰ Querfeldein-Linie bauen</button></div>
         <div id="xcStat" class="keys"></div>
       </div></div>
+    <div class="card" id="strCard"><div class="lbl">🟠 Strava-Segmente</div>
+      <div id="strSetup" hidden style="display:flex;flex-direction:column;gap:6px;font-size:13px">
+        <div class="keys" style="color:var(--fg)">Einmalig: Auf <a href="https://www.strava.com/settings/api" target="_blank" rel="noopener" style="color:#fc5200">strava.com/settings/api</a> eine App anlegen (Name egal, Website und <b>Autorisierungs-Callback-Domain: <span id="strDom"></span></b>). Dann Client-ID und Client-Secret hier eintragen. Beides bleibt nur auf diesem Gerät.</div>
+        <input class="b" id="strCid" inputmode="numeric" placeholder="Client-ID" autocomplete="off">
+        <input class="b" id="strSec" placeholder="Client-Secret" autocomplete="off">
+        <button type="button" class="b go" id="strCon" style="background:#fc5200;color:#fff">Mit Strava verbinden</button></div>
+      <div id="strOn" hidden style="display:flex;flex-direction:column;gap:6px">
+        <button type="button" class="b" id="strTog">Segmente zeigen: aus</button>
+        <div id="strStat" class="keys"></div><div class="list" id="strList"></div>
+        <button type="button" class="b" id="strOff" style="font-size:12px;padding:7px">Strava trennen</button></div></div>
     <div class="card sbcard"><div class="lbl">🏔 Streckenbauer (Hard-Enduro / MTB)</div>
       <div class="grid2"><select class="b" id="sbMode" aria-label="Art"><option value="mtb">Mountainbike</option><option value="enduro">Enduro (nur erlaubte Wege)</option></select>
         <select class="b" id="sbKm" aria-label="Länge"><option>20</option><option selected>35</option><option>50</option><option>80</option></select>
@@ -1160,7 +1170,7 @@ function frame() {
     for (let tx = Math.floor(ox / 256); tx <= Math.floor((ox + w) / 256); tx++) { const xx = ((tx % n) + n) % n;
       const t = tile(L.url(z, xx, ty)); if (t.ok) g.drawImage(t.img, tx * 256 - ox, ty * 256 - oy, 256, 256);
       if (L.lbl) { const t2 = tile(L.lbl(z, xx, ty)); if (t2.ok) g.drawImage(t2.img, tx * 256 - ox, ty * 256 - oy, 256, 256); } } }
-  if (typeof drawHeat === "function") drawHeat(g, w, h, ox, oy, z);
+  if (typeof strDraw === "function") strDraw(g, w, h);
   if (E.single && E.z >= 13) drawSingles(g, w, h);
   if (E.mtb && E.z >= 10) drawMtbW(g, w, h);
   if (typeof XC !== "undefined") xcDrawMap(g, w, h);
@@ -1408,23 +1418,81 @@ $("xcGo").onclick = () => { if (document.body.classList.contains("sheet")) setSh
 $("xcKm").oninput = () => { $("xcKmV").textContent = $("xcKm").value + " km"; };
 xcUi();
 
-// ---- Strava-Heatmap: zeigt, wo Leute wirklich fahren (öffentliche Kacheln, ohne Konto bis Zoom 12, darüber hochskaliert)
-var HEAT = { on: false, a: "ride" };
-try { Object.assign(HEAT, JSON.parse(localStorage.getItem("t7heat") || "{}")); } catch (er) {}
-const HEAT_T = { ride: "Rad", all: "Alle", run: "Lauf" };
-function drawHeat(g, w, h, ox, oy, z) {
-  if (!HEAT.on) return; const hz = Math.min(12, z), f = 2 ** (z - hz), S = 256 * f, n = 2 ** hz; g.save(); g.fillStyle = E.layer === "hyb" ? "rgba(0,0,0,.35)" : "rgba(10,14,20,.55)"; g.fillRect(0, 0, w, h); g.globalAlpha = .95; g.imageSmoothingEnabled = true;   // Karte abdunkeln, damit die Heatmap leuchtet
-  for (let ty = Math.floor(oy / S); ty <= Math.floor((oy + h) / S); ty++) { if (ty < 0 || ty >= n) continue;
-    for (let tx = Math.floor(ox / S); tx <= Math.floor((ox + w) / S); tx++) { const xx = ((tx % n) + n) % n;
-      const t = tile(`https://heatmap-external-${"abc"[(xx + ty) % 3]}.strava.com/tiles/${HEAT.a}/hot/${hz}/${xx}/${ty}.png?px=256`); if (t.ok) g.drawImage(t.img, tx * S - ox, ty * S - oy, S, S); } }
-  g.restore();
-  if (z > 13) { const t = "Strava-Heatmap ist ab hier unscharf"; g.save(); g.font = "700 11px Inter, sans-serif"; g.textAlign = "right"; const tw = g.measureText(t).width; g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(w - tw - 18, h - 46, tw + 12, 18); g.fillStyle = "#fff"; g.fillText(t, w - 12, h - 33); g.restore(); }
+
+// ---- Strava-Segmente: einzelne Segmente über die Strava-API (eigene API-App des Nutzers, OAuth im Browser, nichts verlässt das Gerät außer zu Strava)
+var STR = { cid: "", sec: "", tok: null, on: false, seg: new Map(), cells: {}, q: [], busy: false, lim: 0, hi: null };
+try { Object.assign(STR, JSON.parse(localStorage.getItem("t7strava") || "{}")); STR.seg = new Map(); STR.q = []; STR.busy = false; STR.hi = null; } catch (er) {}
+try { STR.cells = JSON.parse(localStorage.getItem("t7strseg") || "{}"); } catch (er) { STR.cells = {}; }
+const STR_CW = .02, STR_CH = .03, STR_COL = "#fc5200";
+function strSave() { try { localStorage.setItem("t7strava", JSON.stringify({ cid: STR.cid, sec: STR.sec, tok: STR.tok, on: STR.on })); } catch (er) {} }
+function strSaveCells() { try { const ks = Object.keys(STR.cells); if (ks.length > 400) ks.sort((a, b) => STR.cells[a].t - STR.cells[b].t).slice(0, ks.length - 400).forEach((k) => delete STR.cells[k]); localStorage.setItem("t7strseg", JSON.stringify(STR.cells)); } catch (er) {} }
+function strAdd(list) { for (const sg of list) if (!STR.seg.has(sg.id)) STR.seg.set(sg.id, Object.assign(sg, { g: sbDec5(sg.p) })); }
+for (const c of Object.values(STR.cells)) if (Date.now() - c.t < 14 * 864e5) strAdd(c.s);
+const strRedirect = () => location.origin + location.pathname;
+async function strToken() {
+  if (!STR.tok) throw new Error("nicht verbunden");
+  if (STR.tok.exp * 1000 > Date.now() + 60000) return STR.tok.a;
+  const r = await fetch("https://www.strava.com/oauth/token", { method: "POST", body: new URLSearchParams({ client_id: STR.cid, client_secret: STR.sec, grant_type: "refresh_token", refresh_token: STR.tok.r }) });
+  if (!r.ok) { STR.tok = null; strSave(); strUi(); throw new Error("Strava-Anmeldung abgelaufen"); }
+  const j = await r.json(); STR.tok = { a: j.access_token, r: j.refresh_token, exp: j.expires_at }; strSave(); return STR.tok.a;
 }
-function heatUi() { const b = $("heatBtn"); if (!b) return; b.classList.toggle("act", HEAT.on); b.textContent = HEAT.on ? "Strava · " + HEAT_T[HEAT.a] : "Strava"; try { localStorage.setItem("t7heat", JSON.stringify(HEAT)); } catch (er) {} E.dirty = true; }
-{ const b = document.createElement("button"); b.id = "heatBtn"; b.className = "heat"; b.title = "Strava-Heatmap: tippen schaltet Aus → Rad → Alle → Lauf";
-  b.onclick = () => { if (!HEAT.on) { HEAT.on = true; HEAT.a = "ride"; } else if (HEAT.a === "ride") HEAT.a = "all"; else if (HEAT.a === "all") HEAT.a = "run"; else HEAT.on = false;
-    heatUi(); if (HEAT.on) toast(HEAT.a === "ride" ? "Strava-Heatmap Rad: hell = viel befahren" : HEAT.a === "all" ? "Strava-Heatmap alle Sportarten" : "Strava-Heatmap Laufen/Wandern"); };
-  $("layers").appendChild(b); heatUi(); }
+async function strExplore(s, w, n, e) {
+  const r = await fetch(`https://www.strava.com/api/v3/segments/explore?bounds=${s.toFixed(5)},${w.toFixed(5)},${n.toFixed(5)},${e.toFixed(5)}&activity_type=riding`, { headers: { Authorization: "Bearer " + await strToken() } });
+  if (r.status === 429) { STR.lim = Date.now() + 15 * 60000; throw new Error("Strava-Limit erreicht – in 15 Minuten geht es weiter"); }
+  if (!r.ok) throw new Error("Strava " + r.status);
+  return ((await r.json()).segments || []).map((x) => ({ id: x.id, n: x.name, d: Math.round(x.distance), gr: x.avg_grade, hm: Math.round(x.elev_difference || 0), c: x.climb_category || 0, p: x.points }));
+}
+async function strPump() {
+  if (STR.busy) return; STR.busy = true;
+  try { while (STR.q.length && STR.on && STR.tok && Date.now() > STR.lim) { const k = STR.q.shift(); if (STR.cells[k]) continue; const [i, j] = k.split("/").map(Number);
+      try { const list = await strExplore(i * STR_CW, j * STR_CH, (i + 1) * STR_CW, (j + 1) * STR_CH); STR.cells[k] = { t: Date.now(), s: list }; strAdd(list); strSaveCells(); E.dirty = true; strList(); }
+      catch (er) { toast(er.message || String(er)); STR.q = []; break; } } }
+  finally { STR.busy = false; }
+}
+function strDraw(g, w, h) {
+  if (!STR.on || !STR.tok || E.z < 11) return;
+  const a = ll(0, h), b = ll(w, 0);
+  if (E.z >= 13) { const want = []; for (let i = Math.floor(a[0] / STR_CW); i <= Math.floor(b[0] / STR_CW); i++) for (let j = Math.floor(a[1] / STR_CH); j <= Math.floor(b[1] / STR_CH); j++) { const k = i + "/" + j, c = STR.cells[k]; if ((!c || Date.now() - c.t > 14 * 864e5) && !STR.q.includes(k)) want.push(k); }
+    if (want.length && want.length <= 30) { STR.q.push(...want); clearTimeout(strDraw.h); strDraw.h = setTimeout(strPump, 500); } }
+  g.save(); g.lineJoin = "round"; g.lineCap = "round";
+  for (const sg of STR.seg.values()) { const gg = sg.g; if (gg.length < 2) continue; let vis = false; for (const q of gg) if (q[0] > a[0] && q[0] < b[0] && q[1] > a[1] && q[1] < b[1]) { vis = true; break; } if (!vis) continue;
+    g.beginPath(); gg.forEach((q, i) => { const [x, y] = scr(q); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.strokeStyle = "rgba(0,0,0,.55)"; g.lineWidth = sg.id === STR.hi ? 9 : 6; g.stroke(); g.strokeStyle = sg.id === STR.hi ? "#ffd400" : STR_COL; g.lineWidth = sg.id === STR.hi ? 5 : 3; g.stroke();
+    if (E.z >= 15 || sg.id === STR.hi) { const [x, y] = scr(gg[Math.floor(gg.length / 2)]); g.font = "800 11px Inter, sans-serif"; g.textAlign = "center"; g.lineWidth = 3; g.strokeStyle = "#000"; g.strokeText(sg.n, x, y - 7); g.fillStyle = "#fff"; g.fillText(sg.n, x, y - 7); } }
+  g.restore();
+  if (E.z < 13) { const t = "🔍 Für neue Strava-Segmente näher heranzoomen"; g.save(); g.font = "800 12px Inter, sans-serif"; g.textAlign = "center"; const tw = g.measureText(t).width; g.fillStyle = "rgba(0,0,0,.7)"; g.fillRect(w / 2 - tw / 2 - 10, h - 70, tw + 20, 24); g.fillStyle = "#fff"; g.fillText(t, w / 2, h - 53); g.restore(); }
+}
+function strList() {
+  const el = $("strList"); if (!el || !STR.on) { if (el) el.innerHTML = ""; return; } const a = ll(0, cv.clientHeight), b = ll(cv.clientWidth, 0);
+  const vis = [...STR.seg.values()].filter((sg) => sg.g.some((q) => q[0] > a[0] && q[0] < b[0] && q[1] > a[1] && q[1] < b[1])).sort((x, y) => Math.abs(y.gr) - Math.abs(x.gr)).slice(0, 25);
+  $("strStat").textContent = vis.length ? `${vis.length} Segmente im Bild · antippen zeigt es` : (E.z < 13 ? "Näher heranzoomen, dann lade ich die Segmente" : "Lade Segmente …");
+  el.innerHTML = vis.map((sg) => `<button type="button" class="b" data-sid="${sg.id}" style="display:flex;justify-content:space-between;gap:8px;text-align:left;font-size:13px;padding:8px 10px${sg.id === STR.hi ? ";outline:2px solid #ffd400" : ""}"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${sg.n.replace(/[<>&]/g, "")}</span><span style="flex:none;color:var(--mut)">${de(sg.d / 1000, 1)} km · ${de(sg.gr, 1)} %</span></button>`).join("");
+  el.querySelectorAll("[data-sid]").forEach((bt) => bt.onclick = () => { const sg = STR.seg.get(+bt.dataset.sid); if (!sg) return; STR.hi = sg.id; let s = 90, n = -90, w = 180, e = -180; for (const q of sg.g) { s = Math.min(s, q[0]); n = Math.max(n, q[0]); w = Math.min(w, q[1]); e = Math.max(e, q[1]); } fitBox(s, n, w, e); strList(); if (document.body.classList.contains("sheet")) setSheet(false); });
+}
+function strUi() {
+  const con = !!STR.tok; $("strSetup").hidden = con; $("strOn").hidden = !con; $("strDom").textContent = location.hostname || "(Datei – bitte über den Link öffnen)";
+  $("strCid").value = STR.cid || ""; $("strSec").value = STR.sec || ""; $("strTog").textContent = "Segmente zeigen: " + (STR.on ? "an" : "aus"); $("strTog").style.background = STR.on ? STR_COL : ""; $("strTog").style.color = STR.on ? "#fff" : "";
+  const hb = $("strBtn"); if (hb) { hb.classList.toggle("act", con && STR.on); } strList(); E.dirty = true;
+}
+$("strCon").onclick = () => { STR.cid = $("strCid").value.trim(); STR.sec = $("strSec").value.trim(); if (!/^\d+$/.test(STR.cid) || STR.sec.length < 20) return toast("Bitte Client-ID (Zahl) und Client-Secret eintragen"); strSave();
+  location.href = `https://www.strava.com/oauth/authorize?client_id=${STR.cid}&response_type=code&redirect_uri=${encodeURIComponent(strRedirect())}&approval_prompt=auto&scope=read&state=t7str`; };
+$("strTog").onclick = () => { STR.on = !STR.on; strSave(); strUi(); };
+$("strOff").onclick = () => { STR.tok = null; STR.on = false; strSave(); strUi(); toast("Strava getrennt"); };
+{ const b = document.createElement("button"); b.id = "strBtn"; b.className = "heat"; b.textContent = "Strava"; b.title = "Strava-Segmente ein/aus";
+  b.onclick = () => { if (!STR.tok) { if (window.setSheet && matchMedia("(max-width: 899px)").matches) setSheet(true); $("strCard").scrollIntoView({ behavior: "smooth", block: "center" }); return toast("Einmal mit Strava verbinden (unten im Feld „Strava-Segmente“)"); } STR.on = !STR.on; strSave(); strUi(); toast(STR.on ? "Strava-Segmente an" : "Strava-Segmente aus"); };
+  $("layers").appendChild(b); }
+// Rückkehr von Strava: Code gegen Token tauschen
+(async () => { const u = new URLSearchParams(location.search); if (u.get("state") !== "t7str") return; history.replaceState(null, "", strRedirect() + location.hash);
+  if (u.get("error") || !u.get("code")) return toast("Strava-Verbindung abgebrochen");
+  try { const r = await fetch("https://www.strava.com/oauth/token", { method: "POST", body: new URLSearchParams({ client_id: STR.cid, client_secret: STR.sec, code: u.get("code"), grant_type: "authorization_code" }) });
+    if (!r.ok) throw new Error(r.status); const j = await r.json(); STR.tok = { a: j.access_token, r: j.refresh_token, exp: j.expires_at }; STR.on = true; strSave(); strUi(); toast("Mit Strava verbunden – Segmente erscheinen ab Zoom 13"); }
+  catch (er) { toast("Strava-Verbindung fehlgeschlagen – Client-ID/Secret prüfen"); } })();
+// Streckenbauer nutzt die Segmente auch (als beliebte Trails)
+SB_API.segments = async (s, w, n, e, grid) => { if (!STR.tok) return []; const out = [], dy = (n - s) / grid, dx = (e - w) / grid;
+  for (let i = 0; i < grid; i++) for (let j = 0; j < grid; j++) { if (Date.now() < STR.lim) break; try { const l = await strExplore(s + i * dy, w + j * dx, s + (i + 1) * dy, w + (j + 1) * dx); strAdd(l); out.push(...l); } catch (er) { break; } }
+  return out.map((x) => ({ pts: x.p, km: x.d / 1000, name: x.n, grade: x.gr, climb: x.c })); };
+setInterval(() => { if (STR.on && STR.tok) strList(); }, 2500);
+strUi();
 </script>
 </body>
 </html>
