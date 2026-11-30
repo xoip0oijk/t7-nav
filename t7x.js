@@ -410,6 +410,7 @@ function toolsHtml() {
       ${dl ? `<div class="kv"><div><span class="xlbl">Aufgang</span><span class="xnum">${hhmm(dl.rise)}</span></div><div><span class="xlbl">Untergang</span><span class="xnum">${hhmm(dl.set)}</span></div><div><span class="xlbl">Noch hell</span><span class="xnum" ${dl.left < 5400 ? 'data-c="amber"' : ""}>${dl.left > 0 ? hms(dl.left) : "–"}</span></div></div>
       <p>${dl.turn ? `Rückweg so lang wie der Hinweg: <b ${dl.tight ? 'data-c="warn"' : ""}>spätestens ${hhmm(dl.turn)} umkehren</b>, damit du bei Sonnenuntergang zurück bist.` : "Mit laufender Tour zeigt die App, wann du spätestens umkehren solltest."}</p>` : `<p>Noch keine Position bekannt – GPS erlauben, dann erscheinen Sonnenauf- und -untergang für deinen Standort (funktioniert ohne Netz).</p>`}
     </div>
+    <div class="xcard"><h3>Tankanzeige</h3><div id="xtTank" style="display:flex;flex-direction:column;gap:10px">${tkCardBody()}</div></div>
     <div class="xcard"><h3>Standort teilen</h3><p>Koordinaten und Kartenlink als Nachricht – für Treffpunkt, Panne oder Notfall.</p><div class="row"><button class="xbtn acc grow" data-a="sos">Standort anzeigen &amp; teilen</button></div></div>
     <div class="xcard"><h3>Reifendruck-Merker</h3>
       <div class="xpr"><span class="xlbl">Aktiv</span><span class="xlbl">Vorne</span><span class="xlbl">Hinten</span>
@@ -592,6 +593,8 @@ function onClick(e) {
     case "lap": lap(); break;
     case "lapClear": SW = { t0: 0, laps: [] }; LS.set("t7x_sw", SW); open("tools"); break;
     case "sos": sosMenu(); break;
+    case "tankPair": tkPair(); break;
+    case "tankOff": TK.id = ""; TK.d = null; LS.set("t7x_tank", ""); LS.set("t7x_tankLast", null); tkStart(); document.querySelectorAll(".xtank").forEach((e) => e.remove()); keepScroll(() => open("tools")); break;
     case "gpxShare": shareGpx(); break;
     case "tourNew": if (T.pts.length) confirmNew(); break;
     case "press": CFG.press = i; saveCfg(); open("tools"); break;
@@ -609,6 +612,99 @@ function onClick(e) {
 }
 function keepScroll(fn) { const b = root.querySelector(".xt-body"), y = b ? b.scrollTop : 0; fn(); const n = root.querySelector(".xt-body"); if (n) n.scrollTop = y; }
 
+
+// ---------------------------------------------------------------- Tankanzeige (ESP32 am Serien-Tankgeber, hardware/tank-esp32)
+// Der ESP32 schickt Liter über den iPhone-Hotspot an öffentliche MQTT-Server (wie die Gruppenfahrt).
+// Hier: kleiner MQTT-über-WebSocket-Empfänger (nur abonnieren), läuft in Safari ohne Bluetooth.
+const TK_BROKERS = ["wss://broker.emqx.io:8084/mqtt", "wss://broker.hivemq.com:8884/mqtt"];
+const TK = { id: LS.get("t7x_tank", ""), d: LS.get("t7x_tankLast", null), rx: 0, ws: [], warned: false };
+function tkCons() { try { const a = JSON.parse(localStorage.getItem("t7app") || "{}"), o = a.profiles && a.profiles[a.profile]; return o && o.cons > 1 ? o.cons : 4.3; } catch { return 4.3; } }
+function tkAge() { if (!TK.d) return Infinity; return (Date.now() - (TK.d.ts ? TK.d.ts * 1000 : TK.d.rx || 0)) / 1000; }   // Zeit vom ESP32 (über den Hotspot gestellt), sonst Empfangszeit
+function tkLive() { return TK.d && TK.d.l != null && tkAge() < 120; }
+function tkLvl() { if (!tkLive()) return "stale"; const d = TK.d; return d.l <= 2 ? "low" : d.l <= (d.res || 4.3) ? "warn" : "ok"; }
+function tkTxt() { return tkLive() ? "⛽ " + de(TK.d.l, 1) + " l" : TK.d && TK.d.l == null && tkAge() < 120 ? "⛽ kalibrieren" : "⛽ –"; }
+function tkEnc(str) { return new TextEncoder().encode(str); }
+function tkPkt(type, body) {   // MQTT-Paket: Kopf + Restlänge (varint) + Inhalt
+  const len = []; let n = body.length; do { let b = n % 128; n = Math.floor(n / 128); if (n) b |= 128; len.push(b); } while (n);
+  const out = new Uint8Array(1 + len.length + body.length); out[0] = type; out.set(len, 1); out.set(body, 1 + len.length); return out;
+}
+function tkStr(str) { const b = tkEnc(str); return [b.length >> 8, b.length & 255, ...b]; }
+function tkConnect(url) {
+  let ws; try { ws = new WebSocket(url, "mqtt"); } catch { return; }
+  ws.binaryType = "arraybuffer"; TK.ws.push(ws);
+  let buf = new Uint8Array(0), ping = 0;
+  ws.onopen = () => {
+    const cid = "t7nav-" + Math.random().toString(36).slice(2, 10);
+    ws.send(tkPkt(0x10, new Uint8Array([...tkStr("MQTT"), 4, 2, 0, 60, ...tkStr(cid)])));
+    ws.send(tkPkt(0x82, new Uint8Array([0, 1, ...tkStr("t7nav1/tank/" + TK.id), 0])));
+    ping = setInterval(() => { try { ws.send(new Uint8Array([0xc0, 0])); } catch {} }, 30000);
+  };
+  ws.onmessage = (e) => {
+    const add = new Uint8Array(e.data), nb = new Uint8Array(buf.length + add.length); nb.set(buf); nb.set(add, buf.length); buf = nb;
+    for (;;) {
+      let i = 1, mul = 1, len = 0, b; do { if (i >= buf.length) return; b = buf[i++]; len += (b & 127) * mul; mul *= 128; } while (b & 128);
+      if (buf.length < i + len) return;
+      const pk = buf.subarray(0, i + len), body = pk.subarray(i); buf = buf.slice(i + len);
+      if ((pk[0] >> 4) === 3) {   // PUBLISH
+        const tl = (body[0] << 8) | body[1], qos = (pk[0] >> 1) & 3, off = 2 + tl + (qos ? 2 : 0);
+        try { tkMsg(JSON.parse(new TextDecoder().decode(body.subarray(off)))); } catch {}
+      }
+    }
+  };
+  ws.onclose = () => { clearInterval(ping); TK.ws = TK.ws.filter((w) => w !== ws); if (TK.id) setTimeout(() => { if (TK.id && !TK.ws.some((w) => w.url === ws.url)) tkConnect(url); }, 8000); };
+  ws.onerror = () => { try { ws.close(); } catch {} };
+}
+function tkStart() {
+  TK.ws.forEach((w) => { w.onclose = null; try { w.close(); } catch {} }); TK.ws = [];
+  if (!TK.id) return;
+  if (/[?&]tankdemo=1/.test(location.search)) { let l = 5.2; setInterval(() => { l = Math.max(.5, l - .1); tkMsg({ v: 1, l, p: Math.round(l / 16 * 100), r: l <= 4.3 ? 1 : 0, mv: 900, tank: 16, res: 4.3, kal: 9, ts: Math.floor(Date.now() / 1000) }); }, 1500); return; }
+  TK_BROKERS.forEach(tkConnect);
+}
+function tkMsg(d) {
+  if (!d || d.v !== 1) return;
+  if (TK.d && d.ts && TK.d.ts && d.ts < TK.d.ts) return;   // zwei Server: ältere Nachricht verwerfen
+  d.rx = Date.now(); TK.d = d; LS.set("t7x_tankLast", d);
+  if (tkLvl() === "ok") TK.warned = false;
+  else if (!TK.warned && (tkLvl() === "warn" || tkLvl() === "low")) { TK.warned = true; xtoast(`Tank: noch ${de(d.l, 1)} l – etwa ${Math.round(d.l / tkCons() * 100)} km`); }
+  tkPaint();
+}
+function tkPaint() {
+  const t = tkTxt(), lv = tkLvl();
+  for (const e of document.querySelectorAll(".xtank")) { if (e.textContent !== t) e.textContent = t; e.dataset.lv = lv; }
+  if (X.view === "tools") { const c = $("xtTank"); if (c) c.innerHTML = tkCardBody(); }
+}
+function tkCardBody() {
+  if (!TK.id) return `<p>Genaue Literanzeige statt der 6 Balken: ein ESP32 (ca. 15 €) am verbauten Tankgeber schickt den Füllstand über den iPhone-Hotspot hierher. Bauanleitung: <b>hardware/tank-esp32</b> im Projekt.</p>
+    <div class="row"><button class="xbtn acc grow" data-a="tankPair">Tank-Code eingeben</button></div>`;
+  const d = TK.d, live = tkLive(), age = tkAge();
+  const head = d && d.l != null
+    ? `<div class="kv"><div><span class="xlbl">Im Tank</span><span class="xnum" ${tkLvl() === "low" ? 'data-c="warn"' : tkLvl() === "warn" ? 'data-c="amber"' : ""}>${de(d.l, 1)} l</span></div><div><span class="xlbl">Füllstand</span><span class="xnum">${d.p} %</span></div><div><span class="xlbl">Reichweite</span><span class="xnum">${Math.round(d.l / tkCons() * 100)} km</span></div></div>
+      <div class="xtbar"><i style="width:${clamp(d.p, 0, 100)}%"></i><b style="left:${clamp(100 * (d.res || 4.3) / (d.tank || 16), 0, 100)}%"></b></div>`
+    : d ? `<p><b>Sensor meldet sich, ist aber noch nicht kalibriert.</b> Im WLAN „T7-Tank-…“ die Seite 192.168.4.1 öffnen und die Kalibrierfahrt an der Tankstelle machen.</p>` : "";
+  const st = !d ? "Noch keine Daten – Zündung an und iPhone-Hotspot eingeschaltet?" : live ? `Live · Reichweite mit ${de(tkCons(), 1)} l/100 km aus deinem Profil` : `Letzter Stand vor ${age < 3600 ? Math.round(age / 60) + " min" : Math.round(age / 3600) + " h"} – kein Empfang (Zündung aus oder Hotspot aus?)`;
+  return `${head}<p>${st}</p><div class="row"><span class="grow xlbl">Code ${esc(TK.id)}</span><button class="xbtn" data-a="tankPair">Ändern</button><button class="xbtn" data-a="tankOff">Entkoppeln</button></div>`;
+}
+function tkPair() {
+  const v = (prompt("Kopplungs-Code von der ESP32-Seite (8 Zeichen):", TK.id) || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!v) return; if (v.length !== 8) { xtoast("Der Code hat 8 Zeichen"); return; }
+  TK.id = v; TK.d = null; LS.set("t7x_tank", v); LS.set("t7x_tankLast", null); tkStart(); tkPaint(); xtoast("Tankanzeige gekoppelt");
+}
+function tkInit() {
+  const h = location.hash.match(/tank=([a-z0-9]{8})/i);
+  if (h) { TK.id = h[1].toLowerCase(); LS.set("t7x_tank", TK.id); }
+  tkStart();
+  setInterval(tkPaint, 5000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && TK.id && !TK.ws.length) tkStart(); });
+}
+function tkPills() {
+  if (!TK.id) return;
+  const tools = document.querySelector(".xpill:not(.go)");
+  if (tools && !document.querySelector(".xpill.xtank")) { const b = document.createElement("button"); b.className = "xpill xtank"; b.addEventListener("click", () => open("tools")); tools.after(b); }
+  const pg = $("phGps");
+  if (pg && !$("xPhTank")) { const s = document.createElement("span"); s.id = "xPhTank"; s.className = "pgps xtank"; s.addEventListener("click", (e) => { e.stopPropagation(); open("tools"); }); pg.after(s); }
+  tkPaint();
+}
+
 // ---------------------------------------------------------------- Start
 function init() {
   hookApp() || setTimeout(hookApp, 500);
@@ -624,6 +720,7 @@ function init() {
   window.addEventListener("resize", () => { if (X.view) { X.redraw = true; paint(); } });
   syncOrientation();
   if (/[?&]xdemo=1/.test(location.search)) demo(true);
+  tkInit(); tkPills(); setTimeout(tkPills, 800);
 }
 // Fahrer-Ansicht der App (Handy): fünfter Knopf „Enduro“ neben Menü, Ziel, Aufnahme, Mehr
 function phoneButton() {
@@ -631,6 +728,7 @@ function phoneButton() {
   const b = document.createElement("button"); b.id = "phBEnduro"; b.innerHTML = "<span>⛰</span>Enduro";
   b.addEventListener("click", (e) => { e.stopPropagation(); open("enduro"); if (needsAsk() && !listening) askSensors(); });
   row.insertBefore(b, $("phBMore")); row.classList.add("x5");
+  tkPills();
   if (X.view === "enduro" && X.auto) { X.view = null; root.classList.remove("on"); root.innerHTML = ""; }   // Fahrer-Ansicht hat Vorrang vor dem automatischen Öffnen
   syncOrientation();
 }
