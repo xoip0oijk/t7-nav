@@ -1416,7 +1416,7 @@ function drawHeat(g, w, h, ox, oy, z) {
   if (!HEAT.on) return; const hz = Math.min(12, z), f = 2 ** (z - hz), S = 256 * f, n = 2 ** hz; g.save(); g.globalAlpha = .85; g.imageSmoothingEnabled = true;
   for (let ty = Math.floor(oy / S); ty <= Math.floor((oy + h) / S); ty++) { if (ty < 0 || ty >= n) continue;
     for (let tx = Math.floor(ox / S); tx <= Math.floor((ox + w) / S); tx++) { const xx = ((tx % n) + n) % n;
-      const t = tile(`https://heatmap-external-${"abc"[(xx + ty) % 3]}.strava.com/tiles/${HEAT.a}/hot/${hz}/${xx}/${ty}.png?px=256`); if (t.ok) g.drawImage(t.img, tx * S - ox, ty * S - oy, S, S); } }
+      const t = tile(`https://heatmap-external-${"abc"[(xx + ty) % 3]}.strava.com/tiles/${HEAT.a}/${E.layer === "hyb" ? "hot" : "bluered"}/${hz}/${xx}/${ty}.png?px=256`); if (t.ok) g.drawImage(t.img, tx * S - ox, ty * S - oy, S, S); } }
   g.restore();
   if (z > 13) { const t = "Strava-Heatmap ist ab hier unscharf"; g.save(); g.font = "700 11px Inter, sans-serif"; g.textAlign = "right"; const tw = g.measureText(t).width; g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(w - tw - 18, h - 46, tw + 12, 18); g.fillStyle = "#fff"; g.fillText(t, w - 12, h - 33); g.restore(); }
 }
