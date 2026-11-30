@@ -33,6 +33,9 @@
   .layers { position: absolute; left: 10px; top: 10px; display: flex; gap: 4px; background: rgba(15,19,24,.88); padding: 4px; border-radius: 12px; }
   .layers button { width: auto; height: 34px; padding: 0 12px; font-size: 13px; background: transparent; }
   .layers button.on { background: var(--acc); }
+  .layers button.heat { border-left: 1px solid rgba(255,255,255,.18); border-radius: 0 10px 10px 0; }
+  .layers button.heat.act { background: #fc5200; }
+  @media (max-width: 600px) { .layers button { padding: 0 9px; font-size: 12px; } }
   .hint { position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 80px); background: rgba(15,19,24,.85); color: #fff; padding: 8px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; pointer-events: none; }
   .legend { position: absolute; left: 10px; top: 58px; background: rgba(255,255,255,.94); color: #111; border-radius: 10px; padding: 7px 10px; font: 600 12px Inter, sans-serif; box-shadow: 0 4px 14px rgba(0,0,0,.3); display: flex; flex-direction: column; gap: 4px; cursor: pointer; z-index: 2; }
   button.b.mtbon { background: #ff2d95; color: #fff; }
@@ -1157,6 +1160,7 @@ function frame() {
     for (let tx = Math.floor(ox / 256); tx <= Math.floor((ox + w) / 256); tx++) { const xx = ((tx % n) + n) % n;
       const t = tile(L.url(z, xx, ty)); if (t.ok) g.drawImage(t.img, tx * 256 - ox, ty * 256 - oy, 256, 256);
       if (L.lbl) { const t2 = tile(L.lbl(z, xx, ty)); if (t2.ok) g.drawImage(t2.img, tx * 256 - ox, ty * 256 - oy, 256, 256); } } }
+  if (typeof drawHeat === "function") drawHeat(g, w, h, ox, oy, z);
   if (E.single && E.z >= 13) drawSingles(g, w, h);
   if (E.mtb && E.z >= 10) drawMtbW(g, w, h);
   if (typeof XC !== "undefined") xcDrawMap(g, w, h);
@@ -1403,6 +1407,24 @@ $("xcDone").onclick = () => {
 $("xcGo").onclick = () => { if (document.body.classList.contains("sheet")) setSheet(false); xcBuild(); };
 $("xcKm").oninput = () => { $("xcKmV").textContent = $("xcKm").value + " km"; };
 xcUi();
+
+// ---- Strava-Heatmap: zeigt, wo Leute wirklich fahren (öffentliche Kacheln, ohne Konto bis Zoom 12, darüber hochskaliert)
+var HEAT = { on: false, a: "ride" };
+try { Object.assign(HEAT, JSON.parse(localStorage.getItem("t7heat") || "{}")); } catch (er) {}
+const HEAT_T = { ride: "Rad", all: "Alle", run: "Lauf" };
+function drawHeat(g, w, h, ox, oy, z) {
+  if (!HEAT.on) return; const hz = Math.min(12, z), f = 2 ** (z - hz), S = 256 * f, n = 2 ** hz; g.save(); g.globalAlpha = .85; g.imageSmoothingEnabled = true;
+  for (let ty = Math.floor(oy / S); ty <= Math.floor((oy + h) / S); ty++) { if (ty < 0 || ty >= n) continue;
+    for (let tx = Math.floor(ox / S); tx <= Math.floor((ox + w) / S); tx++) { const xx = ((tx % n) + n) % n;
+      const t = tile(`https://heatmap-external-${"abc"[(xx + ty) % 3]}.strava.com/tiles/${HEAT.a}/hot/${hz}/${xx}/${ty}.png?px=256`); if (t.ok) g.drawImage(t.img, tx * S - ox, ty * S - oy, S, S); } }
+  g.restore();
+  if (z > 13) { const t = "Strava-Heatmap ist ab hier unscharf"; g.save(); g.font = "700 11px Inter, sans-serif"; g.textAlign = "right"; const tw = g.measureText(t).width; g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(w - tw - 18, h - 46, tw + 12, 18); g.fillStyle = "#fff"; g.fillText(t, w - 12, h - 33); g.restore(); }
+}
+function heatUi() { const b = $("heatBtn"); if (!b) return; b.classList.toggle("act", HEAT.on); b.textContent = HEAT.on ? "Strava · " + HEAT_T[HEAT.a] : "Strava"; try { localStorage.setItem("t7heat", JSON.stringify(HEAT)); } catch (er) {} E.dirty = true; }
+{ const b = document.createElement("button"); b.id = "heatBtn"; b.className = "heat"; b.title = "Strava-Heatmap: tippen schaltet Aus → Rad → Alle → Lauf";
+  b.onclick = () => { if (!HEAT.on) { HEAT.on = true; HEAT.a = "ride"; } else if (HEAT.a === "ride") HEAT.a = "all"; else if (HEAT.a === "all") HEAT.a = "run"; else HEAT.on = false;
+    heatUi(); if (HEAT.on) toast(HEAT.a === "ride" ? "Strava-Heatmap Rad: hell = viel befahren" : HEAT.a === "all" ? "Strava-Heatmap alle Sportarten" : "Strava-Heatmap Laufen/Wandern"); };
+  $("layers").appendChild(b); heatUi(); }
 </script>
 </body>
 </html>
