@@ -1,5 +1,7 @@
 # T7 Tank – Literanzeige mit ESP32 am Serien-Tankgeber
 
+Bebilderte Fassung: [anleitung.html](anleitung.html).
+
 Ein ESP32 greift die Spannung am verbauten Tankgeber ab, rechnet sie über eine eigene Kalibrierkurve in Liter um und schickt den Wert über den iPhone-Hotspot an T7 Nav. Die Serienanzeige im Cockpit funktioniert weiter wie bisher. Bluetooth braucht es dafür nicht, deshalb geht es auch in Safari.
 
 ```
