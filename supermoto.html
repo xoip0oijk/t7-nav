@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b1220">
+<title>T7 Supermoto</title>
+<link rel="manifest" href="supermoto.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Supermoto">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<link rel="stylesheet" href="lib/leaflet/leaflet.css">
+<link rel="stylesheet" href="t7g.css">
+<style>
+@font-face { font-family: "Inter"; font-weight: 700; src: url(fonts/Inter-700-latin.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "Inter"; font-weight: 500; src: url(fonts/Inter-500-latin.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "Saira Condensed"; font-weight: 800; src: url(fonts/SairaCondensed-800-latin.woff2) format("woff2"); font-display: swap; }
+:root { --bg: #0b1220; --fg: #fff; --dim: #9aa8bb; --tile: rgba(11,18,32,.88); --acc: #1474ff; --ok: #0a9a52; --bad: #d92626; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font-family: "Inter", system-ui, -apple-system, sans-serif; overflow: hidden; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+#map { position: fixed; inset: 0; background: #dfe3e8; }
+.leaflet-control-attribution { font-size: 10px; }
+.hud { position: fixed; left: 10px; right: 10px; top: max(10px, env(safe-area-inset-top)); z-index: 500; display: flex; gap: 8px; pointer-events: none; }
+.hud > div { background: var(--tile); border-radius: 18px; padding: 8px 14px; box-shadow: 0 4px 14px rgba(0,0,0,.3); }
+.spd { display: flex; align-items: baseline; gap: 6px; }
+.spd b { font: 800 58px/0.95 "Saira Condensed", "Arial Narrow", sans-serif; min-width: 1.6ch; text-align: right; }
+.spd small { font-size: 14px; color: var(--dim); font-weight: 700; }
+.info { flex: 1; display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+.info .l1 { font-size: 22px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.info .l2 { font-size: 13px; color: var(--dim); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+.off { position: fixed; left: 50%; transform: translateX(-50%); top: calc(max(10px, env(safe-area-inset-top)) + 92px); z-index: 500; background: #df8500; color: #1d1200; font-weight: 800; font-size: 17px; padding: 8px 16px; border-radius: 99px; box-shadow: 0 4px 14px rgba(0,0,0,.3); }
+.off[hidden] { display: none; }
+.bar { position: fixed; left: 10px; right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); z-index: 500; display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 8px; }
+.bar button, .fab { border: 0; border-radius: 18px; background: var(--tile); color: var(--fg); font: 800 16px "Inter", sans-serif; min-height: 70px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; box-shadow: 0 4px 14px rgba(0,0,0,.3); cursor: pointer; }
+.bar button span { font-size: 24px; line-height: 1; }
+.bar #bGrp.ok { background: var(--ok); } .bar #bGrp.bad { background: var(--bad); } .bar #bGrp.idle { background: var(--acc); }
+.fab { position: fixed; right: 10px; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 82px); z-index: 500; width: 62px; min-height: 62px; font-size: 26px; }
+.fab.on { background: var(--acc); }
+.fab.f2 { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 152px); font-size: 22px; }
+.fab.f3 { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 222px); font-size: 22px; }
+.fab[hidden] { display: none; }
+.fab.fs { bottom: auto; top: calc(max(10px, env(safe-area-inset-top)) + 92px); width: 52px; min-height: 52px; font-size: 22px; }
+body.full .hud > div, body.full .bar button, body.full .fab { background: rgba(11,18,32,.72); }
+#rs .how { font-size: 16px; line-height: 1.5; margin: 0; padding-left: 22px; } #rs .how li { margin: 8px 0; }
+.hint { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 450; width: min(88vw, 400px); background: var(--tile); border-radius: 22px; padding: 20px; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+.hint h2 { margin: 0 0 6px; font: 800 30px "Saira Condensed", sans-serif; letter-spacing: .02em; }
+.hint p { margin: 0 0 14px; font-size: 15px; line-height: 1.45; color: #d5dde8; }
+.hint button { width: 100%; min-height: 56px; border: 0; border-radius: 16px; background: var(--acc); color: #fff; font: 800 17px "Inter", sans-serif; margin-top: 8px; }
+.hint button.g { background: rgba(255,255,255,.12); }
+.hint[hidden] { display: none; }
+.me-ic { width: 34px; height: 34px; }
+.me-ic svg { width: 34px; height: 34px; filter: drop-shadow(0 2px 3px rgba(0,0,0,.5)); }
+#meArrow { transition: transform .9s linear; transform-origin: 17px 17px; }
+.rd-ic { width: 34px; height: 34px; border-radius: 50%; color: #fff; font: 800 13px "Inter", sans-serif; display: flex; align-items: center; justify-content: center; border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,.45); }
+.rd-ic.out { border-color: #d92626; animation: blink 1s infinite; } .rd-ic.old { opacity: .45; }
+.rd-ic em { position: absolute; top: 34px; left: 50%; transform: translateX(-50%); font-style: normal; font-size: 12px; font-weight: 800; color: #111; background: rgba(255,255,255,.92); padding: 1px 6px; border-radius: 8px; white-space: nowrap; }
+@keyframes blink { 50% { box-shadow: 0 0 0 6px rgba(217,38,38,.45); } }
+/* Routen-Blatt */
+#rs { position: fixed; inset: 0; z-index: 9400; background: rgba(0,0,0,.55); display: none; align-items: flex-end; justify-content: center; }
+#rs.on { display: flex; }
+#rs .sh { width: 100%; max-width: 560px; max-height: 88%; overflow-y: auto; background: #eef1f5; color: #101418; border-radius: 22px 22px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); }
+#rs h3 { margin: 0 0 10px; font-size: 21px; }
+#rs .it { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 60px; margin: 8px 0 0; border: 0; border-radius: 16px; background: #fff; color: #101418; font: 700 17px "Inter", sans-serif; padding: 8px 14px; text-align: left; cursor: pointer; }
+#rs .it.acc { background: var(--acc); color: #fff; }
+#rs .it small { display: block; font-size: 13px; font-weight: 500; opacity: .7; }
+#rs .it > span:first-child { font-size: 22px; width: 28px; text-align: center; flex: none; }
+#rs .it .x { margin-left: auto; font-size: 20px; padding: 8px; opacity: .6; }
+#rs .sec { font-size: 13px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #5f6b7a; margin: 18px 0 0; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="hud">
+  <div class="spd"><b id="hSpd">–</b><small>km/h</small></div>
+  <div class="info"><div class="l1" id="hL1">Keine Route</div><div class="l2" id="hL2">GPS wird gesucht …</div></div>
+</div>
+<div class="off" id="hOff" hidden></div>
+<button class="fab on" id="bFollow" title="Karte folgt mir">◎</button>
+<button class="fab f2" id="bLayer" title="Satellit / Karte">🗺</button>
+<button class="fab f3" id="bAll" title="Alle Fahrer zeigen" hidden>👥</button>
+<button class="fab fs" id="bFull" title="Vollbild">⛶</button>
+<div class="bar">
+  <button id="bRoute"><span>🗺</span>Route</button>
+  <button id="bGrp" class="idle"><span>👥</span><b id="bGrpT">Gruppe</b></button>
+  <button id="bShare"><span>📲</span>Teilen</button>
+</div>
+<div class="hint" id="hint">
+  <h2>T7 SUPERMOTO</h2>
+  <p>Route laden, Link in die WhatsApp-Gruppe schicken – alle fahren dieselbe Route und sehen sich auf der Karte. Fällt jemand mehr als 800 m zurück, bekommen alle Bescheid.</p>
+  <button id="hLoad">🗺 Route laden (GPX)</button>
+  <button class="g" id="hDemo">▶ Demo ansehen</button>
+  <button class="g" id="hClose">Erst mal nur fahren</button>
+</div>
+<div id="rs"><div class="sh" id="rsSh"></div></div>
+<input type="file" id="fGpx" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden>
+<script src="lib/leaflet/leaflet.js"></script>
+<script>window.T7G_STANDALONE = true;</script>
+<script src="t7g.js"></script>
+<script>T7G.patchLeaflet();</script>
+<script>
+(() => {
+"use strict";
+const $ = (id) => document.getElementById(id);
+const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } } };
+const RAD = Math.PI / 180;
+const distM = (a, b, c, d) => { const dLa = (c - a) * RAD, dLo = (d - b) * RAD, h = Math.sin(dLa / 2) ** 2 + Math.cos(a * RAD) * Math.cos(c * RAD) * Math.sin(dLo / 2) ** 2; return 12742000 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h)); };
+const de = (v, d = 0) => Number(v).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmtDist = (m) => m < 950 ? de(Math.round(m / 10) * 10) + " m" : de(m / 1000, m < 9950 ? 1 : 0) + " km";
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const G = window.T7G;
+
+// ---------------------------------------------------------------- Karte
+const start = LS.get("sm_pos", null) || LS.get("t7x_pos", null) || [48.14, 11.58];
+const map = L.map("map", { zoomControl: false, attributionControl: true }).setView(start, 13);
+const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+const LAYERS = {
+  sat: L.layerGroup([L.tileLayer(ESRI + "World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, maxNativeZoom: 18, attribution: "Bilder © Esri, Maxar, Earthstar Geographics" }), L.tileLayer(ESRI + "Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, maxNativeZoom: 18, opacity: .8 }), L.tileLayer(ESRI + "Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, maxNativeZoom: 18 })]),
+  map: L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }),
+};
+let layer = LS.get("sm_layer", "sat") === "map" ? "map" : "sat";
+LAYERS[layer].addTo(map);
+$("bLayer").textContent = layer === "sat" ? "🗺" : "🛰";
+$("bLayer").onclick = () => { map.removeLayer(LAYERS[layer]); layer = layer === "sat" ? "map" : "sat"; LAYERS[layer].addTo(map); LS.set("sm_layer", layer); $("bLayer").textContent = layer === "sat" ? "🗺" : "🛰"; };
+$("bAll").onclick = () => { const pts = [...mks.values()].map((m) => m.getLatLng()); if (me) pts.push(L.latLng(me.lat, me.lon)); if (!pts.length) return; follow = false; $("bFollow").classList.remove("on"); if (pts.length === 1) map.setView(pts[0], 16); else map.fitBounds(L.latLngBounds(pts), { padding: [60, 140], maxZoom: 17 }); };
+let follow = true;
+map.on("dragstart", () => { follow = false; $("bFollow").classList.remove("on"); });
+$("bFollow").onclick = () => { follow = true; $("bFollow").classList.add("on"); if (me) map.setView([me.lat, me.lon], Math.max(map.getZoom(), 15)); };
+const meIcon = L.divIcon({ className: "me-ic", iconSize: [34, 34], iconAnchor: [17, 17], html: '<svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#1474ff" stroke="#fff" stroke-width="3"/><path id="meArrow" d="M17 7 L24 24 L17 20 L10 24 Z" fill="#fff"/></svg>' });
+let me = null, meMk = null;
+
+// ---------------------------------------------------------------- Route
+let RT = null, rtLine = null, rtDone = null, rtStart = null, cum = [], idx = 0, offAlert = 0;
+function setRoute(rt, opts = {}) {
+  [rtLine, rtDone, rtStart].forEach((l) => l && l.remove()); rtLine = rtDone = rtStart = null;
+  RT = rt && rt.pts && rt.pts.length > 1 ? { name: rt.name || "Route", pts: rt.pts.map((p) => [+p[0], +p[1]]) } : null;
+  idx = 0; cum = [0];
+  if (!RT) { LS.set("sm_cur", null); hud(); return; }
+  for (let i = 1; i < RT.pts.length; i++) cum[i] = cum[i - 1] + distM(RT.pts[i - 1][0], RT.pts[i - 1][1], RT.pts[i][0], RT.pts[i][1]);
+  rtLine = L.polyline(RT.pts, { color: "#2f8cff", weight: 7, opacity: .95 }).addTo(map);
+  rtDone = L.polyline([], { color: "#7b8794", weight: 7, opacity: .9 }).addTo(map);
+  rtStart = L.circleMarker(RT.pts[0], { radius: 8, color: "#fff", weight: 3, fillColor: "#0a9a52", fillOpacity: 1 }).addTo(map);
+  if (!opts.keepView) { follow = false; $("bFollow").classList.remove("on"); map.fitBounds(rtLine.getBounds(), { padding: [40, 120] }); }
+  LS.set("sm_cur", RT);
+  if (!opts.noLib) saveLib(RT);
+  if (opts.share && G.inGroup()) { G.shareRoute(RT); }
+  hud();
+}
+function saveLib(rt) {
+  let lib = LS.get("sm_lib", []).filter((r) => r.name !== rt.name);
+  lib.unshift({ name: rt.name, pts: rt.pts, t: Date.now() }); lib = lib.slice(0, 12);
+  while (lib.length && !LS.set("sm_lib", lib)) lib.pop();
+}
+function progress() {
+  if (!RT || !me) return null;
+  const P = RT.pts, k = Math.cos(me.lat * RAD) * 111320, ky = 110540;
+  let best = Infinity, bi = idx, bt = 0;
+  const a = Math.max(0, idx - 30), b = Math.min(P.length - 1, idx + 400);
+  const scan = (from, to) => { for (let i = from; i < to; i++) { const ax = P[i][1] * k, ay = P[i][0] * ky, bx = P[i + 1][1] * k, by = P[i + 1][0] * ky, px = me.lon * k, py = me.lat * ky; const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy; let t = l2 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0; t = Math.max(0, Math.min(1, t)); const d = Math.hypot(ax + t * dx - px, ay + t * dy - py); if (d < best) { best = d; bi = i; bt = t; } } };
+  scan(a, b); if (best > 300) scan(0, P.length - 1);
+  idx = bi;
+  const done = cum[bi] + bt * (cum[bi + 1] - cum[bi]);
+  return { off: best, rest: cum[cum.length - 1] - done, i: bi };
+}
+function hud() {
+  $("hSpd").textContent = me ? Math.round(me.spd || 0) : "–";
+  const p = progress();
+  if (!RT) { $("hL1").textContent = "Keine Route"; $("hL2").textContent = me ? `GPS ±${Math.round(me.acc || 0)} m · „Route“ antippen` : "GPS wird gesucht …"; $("hOff").hidden = true; return; }
+  $("hL1").textContent = p ? `noch ${fmtDist(p.rest)}` : `${fmtDist(cum[cum.length - 1])}`;
+  const eta = p && me && me.spd > 10 ? new Date(Date.now() + p.rest / (Math.max(30, me.spdAvg || me.spd) / 3.6) * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) : null;
+  $("hL2").textContent = RT.name + (eta ? ` · an ${eta}` : "");
+  const off = p && p.off > 80;
+  $("hOff").hidden = !off; if (off) $("hOff").textContent = `⚠ ${fmtDist(p.off)} neben der Route`;
+  if (p && rtDone) rtDone.setLatLngs(RT.pts.slice(0, p.i + 1).concat([[me.lat, me.lon]]));
+}
+function parseGpx(txt, fname) {
+  const x = new DOMParser().parseFromString(txt, "application/xml");
+  if (x.querySelector("parsererror")) return null;
+  let pts = [...x.getElementsByTagName("trkpt")]; if (pts.length < 2) pts = [...x.getElementsByTagName("rtept")]; if (pts.length < 2) pts = [...x.getElementsByTagName("wpt")];
+  pts = pts.map((n) => [+n.getAttribute("lat"), +n.getAttribute("lon")]).filter((p) => isFinite(p[0]) && isFinite(p[1]));
+  if (pts.length < 2) return null;
+  const nm = x.querySelector("trk > name, rte > name, metadata > name");
+  return { name: (nm && nm.textContent.trim()) || fname.replace(/\.gpx$/i, ""), pts };
+}
+$("fGpx").addEventListener("change", async (e) => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  const rt = parseGpx(await f.text(), f.name);
+  if (!rt) { alertBan("Die Datei enthält keine Route", "GPX mit Track oder Route wählen"); return; }
+  setRoute(rt, { share: true }); $("hint").hidden = true;
+  if (G.inGroup()) alertBan(`Route „${rt.name}“ an die Gruppe geschickt`, "alle sehen sie jetzt auf der Karte");
+});
+const alertBan = (t, s) => { const b = document.createElement("div"); b.className = "t7g-ban on info"; b.innerHTML = `<b>${esc(t)}</b><span>${esc(s || "")}</span>`; document.body.appendChild(b); setTimeout(() => b.remove(), 4000); b.onclick = () => b.remove(); };
+function routeSheet() {
+  const lib = LS.get("sm_lib", []);
+  const items = [`<button class="it acc" data-a="load"><span>＋</span><div>GPX-Datei laden<small>aus Dateien, Downloads, WhatsApp-Anhang …</small></div></button>`];
+  if (RT) items.push(`<button class="it" data-a="rev"><span>⇄</span><div>Route umkehren<small>${esc(RT.name)}</small></div></button>`, `<button class="it" data-a="fit"><span>⤢</span><div>Ganze Route zeigen</div></button>`, `<button class="it" data-a="clr"><span>✕</span><div>Route entfernen</div></button>`);
+  if (lib.length) items.push(`<div class="sec">Zuletzt geladen</div>`, ...lib.map((r, i) => `<button class="it" data-a="lib" data-i="${i}"><span>🗺</span><div>${esc(r.name)}<small>${fmtDist(len(r.pts))}</small></div><span class="x" data-a="del" data-i="${i}">🗑</span></button>`));
+  items.push(`<button class="it" data-a="close" style="justify-content:center">Schließen</button>`);
+  $("rsSh").innerHTML = `<h3>Route</h3>${G.inGroup() ? `<p style="margin:0 0 4px;font-size:14px;color:#5f6b7a">Eine neu geladene Route geht automatisch an die ganze Gruppe.</p>` : ""}${items.join("")}`;
+  $("rs").classList.add("on");
+}
+const len = (p) => { let d = 0; for (let i = 1; i < p.length; i++) d += distM(p[i - 1][0], p[i - 1][1], p[i][0], p[i][1]); return d; };
+$("rs").addEventListener("click", (e) => {
+  const a = e.target.closest("[data-a]"); if (!a) { if (e.target.id === "rs") $("rs").classList.remove("on"); return; }
+  e.stopPropagation(); const lib = LS.get("sm_lib", []), i = +a.dataset.i;
+  switch (a.dataset.a) {
+    case "load": $("rs").classList.remove("on"); $("fGpx").click(); return;
+    case "rev": setRoute({ name: RT.name.replace(/ \(zurück\)$/, "") === RT.name ? RT.name + " (zurück)" : RT.name.replace(/ \(zurück\)$/, ""), pts: RT.pts.slice().reverse() }, { share: true, noLib: true }); break;
+    case "fit": if (rtLine) { follow = false; $("bFollow").classList.remove("on"); map.fitBounds(rtLine.getBounds(), { padding: [40, 120] }); } break;
+    case "clr": setRoute(null); break;
+    case "lib": setRoute(lib[i], { share: true }); $("hint").hidden = true; break;
+    case "del": lib.splice(i, 1); LS.set("sm_lib", lib); routeSheet(); return;
+  }
+  $("rs").classList.remove("on");
+});
+window.T7G_currentRoute = () => RT;
+window.T7G_onRoute = (rt) => { setRoute(rt, { keepView: !!RT }); $("hint").hidden = true; };
+
+// ---------------------------------------------------------------- GPS & Mitfahrer auf der Karte
+window.T7G_onGps = (g) => {
+  me = { lat: g.lat, lon: g.lon, spd: g.spd, brg: g.brg, acc: g.acc, spdAvg: me && me.spdAvg ? (g.spd > 10 ? me.spdAvg + (g.spd - me.spdAvg) * .03 : me.spdAvg) : g.spd };
+  if (!meMk) meMk = L.marker([g.lat, g.lon], { icon: meIcon, zIndexOffset: 1000, interactive: false }).addTo(map); G.moveTo(meMk, g.lat, g.lon, g.spd, g.brg);
+  // Karte folgt weich: pro GPS-Meldung eine lineare 1-s-Fahrt dorthin, wo ich in 1 s sein werde (passt zur Bewegung des Pfeils)
+  if (!meMk._mv.onFrame) meMk._mv.onFrame = followFrame;
+  const ar = document.getElementById("meArrow"); if (ar && g.brg != null) { let r = g.brg, prev = ar._r ?? r; while (r - prev > 180) r -= 360; while (prev - r > 180) r += 360; ar._r = r; ar.style.transform = `rotate(${r}deg)`; } if (ar) ar.style.opacity = g.brg != null ? 1 : .35;
+  if (follow && map.getZoom() < 12) map.setView([g.lat, g.lon], 15);
+  LS.set("sm_pos", [+g.lat.toFixed(4), +g.lon.toFixed(4)]);
+  hud();
+};
+// Karte folgt Bild für Bild ohne Runden auf ganze Pixel (sonst ruckelt alles um 1 px)
+let lastMoveEnd = 0;
+function followFrame(p) {
+  if (!follow || map._animatingZoom || map.getZoom() < 12) return;
+  const want = map.project(L.latLng(p[0], p[1])), have = map.project(map.getCenter()), off = want.subtract(have);
+  if (Math.abs(off.x) < .01 && Math.abs(off.y) < .01) return;
+  if (Math.hypot(off.x, off.y) > 400) { map.setView(p, map.getZoom(), { animate: false }); return; }
+  map._rawPanBy(off); map.fire("move");
+  const now = performance.now(); if (now - lastMoveEnd > 400) { lastMoveEnd = now; map.fire("moveend"); }
+}
+const mks = new Map(); let meetMk = null;
+function riders() {
+  const st = G.state(), S = st.S, now = Date.now();
+  const seen = new Set();
+  for (const m of S.members.values()) {
+    if (now - m.rx > 30 * 60e3) continue; seen.add(m.uid);
+    const cls = "rd-ic" + (m.out ? " out" : "") + (now - m.rx > 60000 ? " old" : "");
+    const html = G.riderHtml(m.n, m.k, G.colorOf(m.uid), "");
+    let mk = mks.get(m.uid);
+    const isz = m.k ? [64, 40] : [34, 34], ian = m.k ? [32, 34] : [17, 17];
+    if (!mk) { mk = L.marker([m.la, m.lo], { icon: L.divIcon({ className: "", iconSize: isz, iconAnchor: ian, html }) }).addTo(map); mk.on("click", () => G.open()); mk._h = html; mk._t = m.t; mks.set(m.uid, mk); }
+    else { G.glideMember(mk, m); if (mk._h !== html) { mk.setIcon(L.divIcon({ className: "", iconSize: isz, iconAnchor: ian, html })); mk._h = html; } }
+    G.decorate(mk, m);
+  }
+  for (const [u, mk] of mks) if (!seen.has(u)) { mk.remove(); mks.delete(u); }
+  $("bAll").hidden = !mks.size;
+  if (S.meet) { const ll = [S.meet.la, S.meet.lo]; if (!meetMk) meetMk = L.marker(ll, { icon: L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [6, 28], html: '<div style="font-size:28px">🏁</div>' }) }).addTo(map); else meetMk.setLatLng(ll); }
+  else if (meetMk) { meetMk.remove(); meetMk = null; }
+  // Gruppenknopf
+  const b = $("bGrp"), on = G.inGroup();
+  b.className = !on ? "idle" : !G.online() ? "" : S.groupOk ? "ok" : "bad";
+  $("bGrpT").textContent = !on ? "Gruppe" : !G.online() ? "verbinde …" : S.groupOk ? `${S.members.size + 1} · alle da` : `⚠ ${S.outCount} zurück`;
+}
+setInterval(riders, 1000);
+$("bGrp").onclick = () => G.open();
+$("bShare").onclick = () => { if (G.inGroup() && !G.state().GRP.demo) G.invite(); else G.open(); };
+$("bRoute").onclick = routeSheet;
+$("hLoad").onclick = () => { $("hint").hidden = true; LS.set("sm_seen", 1); $("fGpx").click(); };
+$("hDemo").onclick = () => { $("hint").hidden = true; demoRoute(); G.demo(); G.open(); };
+$("hClose").onclick = () => { $("hint").hidden = true; LS.set("sm_seen", 1); };
+function demoRoute() {   // passt zur Demo-Fahrt in t7g (erst Nordost, dann Südost)
+  const p = LS.get("t7x_pos", null) || [47.5, 11.1], k = Math.cos(p[0] * RAD) * 111320, ky = 110540, pts = [];
+  for (let a = 0; a <= 9000; a += 100) { const a1 = Math.min(a, 704), a2 = Math.max(0, a - 704); pts.push([p[0] + (a1 * Math.cos(45 * RAD) + a2 * Math.cos(135 * RAD)) / ky, p[1] + (a1 * Math.sin(45 * RAD) + a2 * Math.sin(135 * RAD)) / k]); }
+  setRoute({ name: "Demo-Runde", pts }, { noLib: true });
+  follow = true; $("bFollow").classList.add("on"); map.setView(p, 15);
+}
+
+// ---------------------------------------------------------------- Vollbild
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const standalone = () => navigator.standalone || matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches;
+const canFs = () => !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+function syncFull() { const on = isFs() || standalone(); document.body.classList.toggle("full", on); $("bFull").hidden = standalone(); $("bFull").textContent = isFs() ? "✕" : "⛶"; setTimeout(() => map.invalidateSize(), 300); }
+$("bFull").onclick = async () => {
+  if (isFs()) { try { await (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch {} return; }
+  if (canFs() && !IOS) { try { const el = document.documentElement; await (el.requestFullscreen || el.webkitRequestFullscreen).call(el, { navigationUI: "hide" }); } catch {} if (isFs()) return; }
+  $("rsSh").innerHTML = `<h3>Vollbild auf dem iPhone</h3><p style="margin:0 0 10px;font-size:15px;color:#5f6b7a">Safari erlaubt Vollbild nur für Apps auf dem Home-Bildschirm. Einmal einrichten, dann startet Supermoto immer ohne Adressleiste:</p>
+    <ol class="how"><li>Unten in Safari auf <b>Teilen</b> tippen (Quadrat mit Pfeil ⬆︎)</li><li><b>„Zum Home-Bildschirm“</b> wählen, dann <b>Hinzufügen</b></li><li>Supermoto ab jetzt über das neue Symbol starten</li></ol>
+    <p style="font-size:14px;color:#5f6b7a">Gut zu wissen: Die Home-Bildschirm-App hat ihren eigenen Speicher, Name und Bike also dort einmal neu eingeben. Einen Gruppenlink aus WhatsApp lange antippen, kopieren und in der App unter „Gruppe → Schon einen Link bekommen?“ einfügen.</p>
+    <button class="it" data-a="close" style="justify-content:center">Verstanden</button>`;
+  $("rs").classList.add("on");
+};
+document.addEventListener("fullscreenchange", syncFull); document.addEventListener("webkitfullscreenchange", syncFull);
+syncFull();
+
+// ---------------------------------------------------------------- Start
+const cur = LS.get("sm_cur", null);
+if (cur) setRoute(cur, { noLib: true });
+if (cur || LS.get("sm_seen", 0) || G.state().GRP || /gruppe=/.test(location.hash)) $("hint").hidden = true;
+if (new URLSearchParams(location.search).get("gdemo") === "1") { $("hint").hidden = true; demoRoute(); }
+let wl = null; const wake = async () => { try { if (!wl && navigator.wakeLock && document.visibilityState === "visible") { wl = await navigator.wakeLock.request("screen"); wl.addEventListener("release", () => (wl = null)); } } catch {} };
+document.addEventListener("click", wake, { capture: true }); document.addEventListener("visibilitychange", wake);
+if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
+})();
+</script>
+</body>
+</html>
